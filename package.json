@@ -1,0 +1,19 @@
+{
+  "name": "yaad",
+  "version": "1.0.0",
+  "description": "Spoken recall coach for readers built on Sarvam AI (Track 1: Read More Books)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "smoke:sarvam": "node scripts/smoke-sarvam.mjs",
+    "eval:prism": "node scripts/eval-prism.mjs",
+    "seed:cache": "node scripts/seed-cache.mjs",
+    "check": "node scripts/check-hygiene.mjs"
+  },
+  "author": "Krrish Kumar"
+}
