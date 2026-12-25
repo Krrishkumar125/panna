@@ -5,6 +5,17 @@ const STORAGE_KEY_DECK = "panna_deck_v1";
 const STORAGE_KEY_SAMPLE = "panna_sample_shelf_v1";
 const STORAGE_KEY_THEME = "panna_theme_v1";
 
+const SPINE_COLORS = [
+  "spine-indigo",
+  "spine-terracotta",
+  "spine-sage",
+  "spine-ochre",
+  "spine-plum",
+  "spine-teal"
+];
+
+const INDIC_SCRIPT_RE = /[\u0900-\u0D7F]/;
+
 const FALLBACK_LANGUAGES = [
   { code: "en-IN", name: "English (Indian)", nativeName: "English", speaker: "shubh_en_audiobook" },
   { code: "hi-IN", name: "Hindi", nativeName: "हिन्दी", speaker: "roopa_hi_narration" },
@@ -23,6 +34,7 @@ const state = {
   languages: FALLBACK_LANGUAGES,
   passages: [],
   filterLang: "all",
+  act: "read", // read | recall | mirror
   currentPassage: null,
   analysis: null,
   analysisBase: null,
@@ -30,17 +42,21 @@ const state = {
   cardResult: null,
   cardResultBase: null,
   cardLang: "en-IN",
+  cardIsSample: false,
+  lastTtsKey: null,
   recorder: null,
   recordStartedAt: 0,
   recordInterval: null,
-  waveHistory: new Array(48).fill(0.04),
+  typingPulse: 0,
   metrics: []
 };
 
 const $ = (id) => document.getElementById(id);
+const prefersReducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function showToast(msg, isError = false, duration = 3500) {
   const el = $("statusToast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.toggle("error", isError);
   el.hidden = false;
@@ -48,24 +64,44 @@ function showToast(msg, isError = false, duration = 3500) {
   showToast._t = setTimeout(() => { el.hidden = true; }, duration);
 }
 
-function getLangLabel(code) {
-  const found = state.languages.find((l) => l.code === code);
-  return found ? `${found.nativeName} (${found.name})` : code;
+function getLangInfo(code) {
+  return state.languages.find((l) => l.code === code) || FALLBACK_LANGUAGES[0];
+}
+
+function getShortLang(code) {
+  if (!code) return "EN";
+  return code.split("-")[0].toUpperCase();
 }
 
 function populateLanguageSelects() {
-  const ids = ["pasteLang", "docLang", "sessionLangSelect", "cardLangSelect"];
-  for (const id of ids) {
+  const selects = [
+    { id: "globalLangSelect", compact: true },
+    { id: "pasteLang", compact: false },
+    { id: "docLang", compact: false },
+    { id: "cardLangSelect", compact: true }
+  ];
+  for (const { id, compact } of selects) {
     const sel = $(id);
     if (!sel) continue;
+    const prev = sel.value;
     sel.innerHTML = "";
     for (const lang of state.languages) {
       const opt = document.createElement("option");
       opt.value = lang.code;
-      opt.textContent = `${lang.nativeName} - ${lang.name} (${lang.code})`;
+      opt.textContent = compact
+        ? `${lang.nativeName} (${getShortLang(lang.code)})`
+        : `${lang.nativeName} - ${lang.name} (${lang.code})`;
       sel.append(opt);
     }
+    if (prev && state.languages.some((l) => l.code === prev)) sel.value = prev;
   }
+  updateSpeakerBadge(state.cardLang || state.sessionLang);
+}
+
+function updateSpeakerBadge(langCode) {
+  const info = getLangInfo(langCode);
+  const badge = $("cardSpeakerBadge");
+  if (badge) badge.textContent = info.speaker || "bulbul:v4-flash";
 }
 
 function recordMetric(step, model, latencyMs, detail = "") {
@@ -84,31 +120,20 @@ function renderMetrics() {
   const wrap = $("metricsTable");
   if (!wrap) return;
   if (state.metrics.length === 0) {
-    wrap.textContent = "Complete a session step to inspect real latency per Sarvam model.";
+    wrap.textContent = "Run a live session step to inspect real latency per Sarvam model.";
     return;
   }
   wrap.innerHTML = "";
-  const list = document.createElement("div");
-  list.style.display = "grid";
-  list.style.gap = "6px";
-  list.style.marginTop = "8px";
   for (const m of state.metrics) {
     const row = document.createElement("div");
-    row.style.display = "flex";
-    row.style.justifyContent = "space-between";
-    row.style.gap = "12px";
-    row.style.padding = "7px 10px";
-    row.style.background = "var(--surface-soft)";
-    row.style.borderRadius = "8px";
-    row.style.fontSize = "13px";
+    row.className = "metric-row";
     const left = document.createElement("span");
-    left.textContent = `${m.step} (${m.model})${m.detail ? " - " + m.detail : ""}`;
+    left.textContent = `${m.step} (${m.model})`;
     const right = document.createElement("strong");
-    right.textContent = `${m.latencyMs} ms`;
+    right.textContent = `${m.latencyMs} ms${m.detail ? ` - ${m.detail}` : ""}`;
     row.append(left, right);
-    list.append(row);
+    wrap.append(row);
   }
-  wrap.append(list);
 }
 
 async function apiPost(url, payload) {
@@ -117,41 +142,90 @@ async function apiPost(url, payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  const data = await res.json().catch(() => ({ ok: false, error: "Invalid server response" }));
+  const data = await res.json().catch(() => ({ ok: false, error: "Unexpected server response" }));
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+    throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
 }
 
-function switchView(viewName) {
-  document.querySelectorAll(".view").forEach((v) => {
-    const match = v.id === `view-${viewName}`;
-    v.hidden = !match;
-    v.classList.toggle("active", match);
-  });
-  document.querySelectorAll(".nav-tab").forEach((t) => {
-    t.classList.toggle("active", t.dataset.view === viewName);
+// ---------- 3-Act Book Stage Controller ----------
+function setAct(nextAct) {
+  state.act = nextAct;
+  document.body.dataset.act = nextAct;
+
+  const isRecall = nextAct === "recall";
+  const isMirror = nextAct === "mirror";
+
+  const curtain = $("vellumCurtain");
+  if (curtain) curtain.setAttribute("aria-hidden", isRecall ? "false" : "true");
+
+  $("readTextWrap").hidden = isMirror;
+  $("mirrorTextWrap").hidden = !isMirror;
+  $("act1Actions").hidden = isMirror;
+  $("mirrorDeck").hidden = !isMirror;
+  $("analysisReady").hidden = isMirror || !state.analysis;
+  $("mirrorSampleBadge").hidden = !(isMirror && state.cardIsSample);
+
+  const steps = document.querySelectorAll(".act-step");
+  const order = { read: 0, recall: 1, mirror: 2 };
+  const cur = order[nextAct] ?? 0;
+  steps.forEach((btn) => {
+    const target = btn.dataset.actTarget;
+    const idx = order[target] ?? 0;
+    btn.classList.toggle("active", target === nextAct);
+    btn.classList.toggle("done", idx < cur);
   });
 
-  const inSession = ["read", "recall", "card"].includes(viewName);
-  $("stepBar").hidden = !inSession;
-  if (inSession) {
-    const order = ["read", "recall", "card"];
-    const activeIdx = order.indexOf(viewName);
-    document.querySelectorAll(".step-item").forEach((el) => {
-      const idx = order.indexOf(el.dataset.step);
-      el.classList.toggle("active", idx === activeIdx);
-      el.classList.toggle("done", idx < activeIdx);
-    });
+  if (isRecall) {
+    voiceOrb.start();
+  } else {
+    voiceOrb.stop();
   }
 
-  if (viewName === "deck") renderDeckView();
-  if (viewName === "stack") loadEvalSummary();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (isMirror) {
+    requestAnimationFrame(() => {
+      const wrap = $("bookWrapper");
+      if (wrap && !prefersReducedMotion()) {
+        const top = wrap.getBoundingClientRect().top + window.scrollY - 76;
+        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      }
+    });
+  }
 }
 
-// ---------- LocalStorage Shelf, Streak & 1d/3d/7d Queue ----------
+// ---------- Drawers & Modals ----------
+let activeOverlay = null;
+
+function openOverlay(id, triggerBtn) {
+  closeAllOverlays();
+  const el = $(id);
+  if (!el) return;
+  el.hidden = false;
+  $("drawerScrim").hidden = false;
+  activeOverlay = { id, triggerBtn };
+  if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "true");
+  document.body.style.overflow = "hidden";
+  if (id === "shelfDrawer") renderDeckView();
+  const closeBtn = el.querySelector("[data-close-drawer], [data-close-modal]");
+  if (closeBtn) closeBtn.focus();
+}
+
+function closeAllOverlays() {
+  for (const id of ["shelfDrawer", "stackDrawer", "pasteModal", "uploadModal"]) {
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+  $("drawerScrim").hidden = true;
+  document.body.style.overflow = "";
+  if (activeOverlay?.triggerBtn) {
+    activeOverlay.triggerBtn.setAttribute("aria-expanded", "false");
+    activeOverlay.triggerBtn.focus();
+  }
+  activeOverlay = null;
+}
+
+// ---------- Local Storage Reading Shelf & Streak ----------
 function loadJson(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -165,165 +239,84 @@ function saveJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Ignore storage quota errors
+    // ignore storage quota errors
   }
 }
 
 function computeStreakDays(history) {
   if (!Array.isArray(history) || history.length === 0) return 0;
-  const days = new Set(
-    history.map((h) => new Date(h.at).toISOString().slice(0, 10))
-  );
+  const days = new Set(history.map((h) => new Date(h.at).toISOString().slice(0, 10)));
   let streak = 0;
   const cursor = new Date();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 30; i++) {
     const key = cursor.toISOString().slice(0, 10);
     if (days.has(key)) {
-      streak += 1;
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
     } else if (i === 0) {
-      // Allow streak to continue if yesterday was logged
+      cursor.setDate(cursor.getDate() - 1);
     } else {
       break;
     }
-    cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
   return streak;
+}
+
+function renderWeekDots(history) {
+  const wrap = $("weekDots");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const activeDays = new Set((history || []).map((h) => new Date(h.at).toISOString().slice(0, 10)));
+  const cursor = new Date();
+  cursor.setDate(cursor.getDate() - 6);
+  for (let i = 0; i < 7; i++) {
+    const key = cursor.toISOString().slice(0, 10);
+    const dot = document.createElement("span");
+    dot.className = "week-dot" + (activeDays.has(key) ? " active" : "");
+    dot.title = key;
+    wrap.append(dot);
+    cursor.setDate(cursor.getDate() + 1);
+  }
 }
 
 function updateShelfStats() {
   const history = loadJson(STORAGE_KEY_HISTORY, []);
   const deck = loadJson(STORAGE_KEY_DECK, []);
-  const isSample = localStorage.getItem(STORAGE_KEY_SAMPLE) === "1";
   const now = Date.now();
   const dueCount = deck.filter((c) => new Date(c.dueAt).getTime() <= now).length;
   const streak = computeStreakDays(history);
+  const isSample = localStorage.getItem(STORAGE_KEY_SAMPLE) === "1";
 
-  $("homeStreak").textContent = String(streak);
-  $("homePages").textContent = String(history.length);
-  $("homeDue").textContent = String(dueCount);
-  $("sampleShelfBadge").hidden = !isSample;
-  $("resetSampleShelfBtn").hidden = !isSample;
-  $("deckSampleNotice").hidden = !isSample;
-
+  const pip = $("topStreakPip");
+  if (pip) pip.textContent = `${streak}d`;
   const badge = $("dueBadge");
-  if (dueCount > 0) {
+  if (badge) {
     badge.textContent = String(dueCount);
-    badge.hidden = false;
-  } else {
-    badge.hidden = true;
+    badge.hidden = dueCount === 0;
   }
+  const notice = $("deckSampleNotice");
+  if (notice) notice.hidden = !isSample;
 }
 
 function loadSampleShelf() {
   const now = Date.now();
-  const day = 86_400_000;
+  const dayMs = 86400000;
   const sampleHistory = [
-    {
-      at: new Date(now - 0.1 * day).toISOString(),
-      passageId: "hi-idgah",
-      title: "ईदगाह (अंश)",
-      language: "hi-IN",
-      percent: 76,
-      grade: "solid",
-      recalled: 2,
-      partial: 1,
-      missed: 0,
-      total: 3,
-      sample: true
-    },
-    {
-      at: new Date(now - 1 * day).toISOString(),
-      passageId: "en-gitanjali-35",
-      title: "Gitanjali, Verse 35",
-      language: "en-IN",
-      percent: 88,
-      grade: "strong",
-      recalled: 3,
-      partial: 1,
-      missed: 0,
-      total: 4,
-      sample: true
-    },
-    {
-      at: new Date(now - 2 * day).toISOString(),
-      passageId: "en-meditations-4-3",
-      title: "Meditations, Book IV.3 (Excerpt)",
-      language: "en-IN",
-      percent: 58,
-      grade: "solid",
-      recalled: 1,
-      partial: 1,
-      missed: 1,
-      total: 3,
-      sample: true
-    }
+    { at: new Date(now).toISOString(), passageId: "hi-idgah", title: "ईदगाह (अंश)", language: "hi-IN", percent: 84, grade: "strong", recalled: 3, partial: 1, missed: 0, total: 4 },
+    { at: new Date(now - dayMs).toISOString(), passageId: "en-gitanjali-35", title: "Gitanjali, Verse 35", language: "en-IN", percent: 72, grade: "solid", recalled: 2, partial: 1, missed: 1, total: 4 },
+    { at: new Date(now - 2 * dayMs).toISOString(), passageId: "en-self-reliance", title: "Self-Reliance (Excerpt)", language: "en-IN", percent: 61, grade: "solid", recalled: 2, partial: 0, missed: 1, total: 3 }
   ];
-
   const sampleDeck = [
-    {
-      cardId: "en-meditations-4-3:sample_1",
-      passageId: "en-meditations-4-3",
-      passageTitle: "Meditations, Book IV.3 (Excerpt)",
-      passageLanguage: "en-IN",
-      point: "Quiet retreat is always available inside your own mind without traveling away.",
-      verdict: "missed",
-      percent: 18,
-      dueAt: new Date(now - 2 * 3600_000).toISOString(),
-      intervalDays: 0.25,
-      reps: 0,
-      ease: 2.3,
-      sample: true
-    },
-    {
-      cardId: "hi-idgah:sample_2",
-      passageId: "hi-idgah",
-      passageTitle: "ईदगाह (अंश)",
-      passageLanguage: "hi-IN",
-      point: "Hamid chose an iron chimta over toys to protect his grandmother Amina's fingers.",
-      verdict: "partial",
-      percent: 62,
-      dueAt: new Date(now + 1 * day).toISOString(),
-      intervalDays: 1,
-      reps: 1,
-      ease: 2.36,
-      sample: true
-    },
-    {
-      cardId: "en-gitanjali-35:sample_3",
-      passageId: "en-gitanjali-35",
-      passageTitle: "Gitanjali, Verse 35",
-      passageLanguage: "en-IN",
-      point: "Reason must remain clear instead of disappearing into dead habit.",
-      verdict: "recalled",
-      percent: 94,
-      dueAt: new Date(now + 3 * day).toISOString(),
-      intervalDays: 3,
-      reps: 2,
-      ease: 2.5,
-      sample: true
-    },
-    {
-      cardId: "en-gitanjali-35:sample_4",
-      passageId: "en-gitanjali-35",
-      passageTitle: "Gitanjali, Verse 35",
-      passageLanguage: "en-IN",
-      point: "Knowledge should stay free and unfragmented by narrow domestic walls.",
-      verdict: "recalled",
-      percent: 96,
-      dueAt: new Date(now + 7 * day).toISOString(),
-      intervalDays: 7,
-      reps: 3,
-      ease: 2.6,
-      sample: true
-    }
+    { cardId: "hi-idgah:kp_3", passageId: "hi-idgah", passageTitle: "ईदगाह (अंश)", passageLanguage: "hi-IN", point: "Hamid buys an iron chimta so Amina's fingers do not burn on the tawa.", verdict: "missed", percent: 18, dueAt: new Date(now - 3600000).toISOString(), intervalDays: 1, reps: 0, ease: 2.5 },
+    { cardId: "en-gitanjali-35:kp_2", passageId: "en-gitanjali-35", passageTitle: "Gitanjali, Verse 35", passageLanguage: "en-IN", point: "Clear stream of reason must not lose its way in dead habit.", verdict: "partial", percent: 56, dueAt: new Date(now + 2 * dayMs).toISOString(), intervalDays: 3, reps: 1, ease: 2.5 },
+    { cardId: "en-self-reliance:kp_1", passageId: "en-self-reliance", passageTitle: "Self-Reliance (Excerpt)", passageLanguage: "en-IN", point: "Envy is ignorance and imitation is suicide.", verdict: "recalled", percent: 91, dueAt: new Date(now + 6 * dayMs).toISOString(), intervalDays: 7, reps: 2, ease: 2.6 }
   ];
-
   saveJson(STORAGE_KEY_HISTORY, sampleHistory);
   saveJson(STORAGE_KEY_DECK, sampleDeck);
   localStorage.setItem(STORAGE_KEY_SAMPLE, "1");
   updateShelfStats();
   renderDeckView();
-  showToast("Loaded honestly labeled 3-day sample shelf (1d / 3d / 7d queue).");
+  showToast("Loaded 3-day sample shelf (marked as Sample data).");
 }
 
 function clearLocalShelf() {
@@ -332,11 +325,10 @@ function clearLocalShelf() {
   localStorage.removeItem(STORAGE_KEY_SAMPLE);
   updateShelfStats();
   renderDeckView();
-  showToast("Local reading shelf and recheck queue cleared.");
+  showToast("Local reading shelf cleared.");
 }
 
 function saveSessionToLocal(result) {
-  // Replace sample flag once user logs a real session
   if (localStorage.getItem(STORAGE_KEY_SAMPLE) === "1") {
     localStorage.removeItem(STORAGE_KEY_SAMPLE);
     saveJson(STORAGE_KEY_HISTORY, []);
@@ -385,238 +377,253 @@ function formatDue(iso) {
   const diffMs = new Date(iso).getTime() - Date.now();
   if (diffMs <= 0) return "Due now";
   const hours = Math.round(diffMs / 3600000);
-  if (hours < 24) return `In ${Math.max(1, hours)}h`;
-  const days = Math.round(hours / 24);
-  return `In ${days}d`;
+  if (hours < 24) return `In ${hours}h`;
+  return `In ${Math.round(hours / 24)}d`;
 }
 
 function renderDeckView() {
   const history = loadJson(STORAGE_KEY_HISTORY, []);
   const deck = loadJson(STORAGE_KEY_DECK, []);
+  const isSample = localStorage.getItem(STORAGE_KEY_SAMPLE) === "1";
   const now = Date.now();
-  const dueCards = deck.filter((c) => new Date(c.dueAt).getTime() <= now);
 
   $("statStreak").textContent = String(computeStreakDays(history));
   $("statSessions").textContent = String(history.length);
-  const avg = history.length > 0
-    ? Math.round(history.reduce((s, h) => s + (h.percent || 0), 0) / history.length)
-    : 0;
+  const avg = history.length ? Math.round(history.reduce((s, h) => s + (h.percent || 0), 0) / history.length) : 0;
   $("statAvgScore").textContent = `${avg}%`;
-  $("statDueCards").textContent = String(dueCards.length);
+  const dueCount = deck.filter((c) => new Date(c.dueAt).getTime() <= now).length;
+  $("statDueCards").textContent = String(dueCount);
+  $("deckSampleNotice").hidden = !isSample;
+  renderWeekDots(history);
 
   const deckList = $("deckList");
   deckList.innerHTML = "";
   if (deck.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "hint";
-    empty.textContent = "No spaced recall cards yet. Complete one reading session or load the 3-day sample shelf.";
+    empty.className = "hint-text";
+    empty.textContent = "No scheduled cards yet. Score a recall session or load the 3-day sample shelf.";
     deckList.append(empty);
   } else {
-    const sorted = [...deck].sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt));
-    for (const c of sorted) {
-      const card = document.createElement("div");
-      card.className = "deck-item";
-      const info = document.createElement("div");
-      info.style.flex = "1";
+    const sorted = [...deck].sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
+    for (const card of sorted.slice(0, 18)) {
+      const el = document.createElement("div");
+      el.className = "index-card";
+      const isDue = new Date(card.dueAt).getTime() <= now;
+      const head = document.createElement("div");
+      head.className = "index-card-head";
       const title = document.createElement("strong");
-      title.textContent = c.point;
-      const meta = document.createElement("p");
-      const tag = c.sample ? "[Sample] " : "";
-      meta.textContent = `${tag}${c.passageTitle} | Last: ${c.verdict} (${c.percent}%) | Interval: ${c.intervalDays}d | Next: ${formatDue(c.dueAt)}`;
-      info.append(title, meta);
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn btn-secondary btn-sm";
-      btn.textContent = "Re-check";
-      btn.addEventListener("click", () => openLibraryPassage(c.passageId));
-      card.append(info, btn);
-      deckList.append(card);
+      title.textContent = card.passageTitle;
+      const due = document.createElement("span");
+      due.className = `due-tag${isDue ? "" : " ok"}`;
+      due.textContent = formatDue(card.dueAt);
+      head.append(title, due);
+      const p = document.createElement("p");
+      p.textContent = card.point;
+      el.append(head, p);
+      deckList.append(el);
     }
   }
 
-  const historyList = $("historyList");
-  historyList.innerHTML = "";
+  const histList = $("historyList");
+  histList.innerHTML = "";
   if (history.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "hint";
+    empty.className = "hint-text";
     empty.textContent = "No completed sessions yet.";
-    historyList.append(empty);
+    histList.append(empty);
   } else {
-    for (const h of history) {
-      const row = document.createElement("div");
-      row.className = "deck-item";
-      const info = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = h.title;
-      const meta = document.createElement("p");
-      const tag = h.sample ? "[Sample] " : "";
-      meta.textContent = `${tag}${new Date(h.at).toLocaleString()} | ${h.recalled} recalled, ${h.partial} partial, ${h.missed} missed`;
-      info.append(title, meta);
-      const score = document.createElement("span");
-      score.className = `verdict-pill ${h.percent >= 80 ? "recalled" : h.percent >= 50 ? "partial" : "missed"}`;
-      score.textContent = `${h.percent}%`;
-      row.append(info, score);
-      historyList.append(row);
+    for (const h of history.slice(0, 10)) {
+      const el = document.createElement("div");
+      el.className = "index-card";
+      const head = document.createElement("div");
+      head.className = "index-card-head";
+      const t = document.createElement("strong");
+      t.textContent = h.title;
+      const sc = document.createElement("span");
+      sc.className = "due-tag ok";
+      sc.textContent = `${h.percent}%`;
+      head.append(t, sc);
+      const meta = document.createElement("span");
+      meta.className = "hint-text";
+      meta.textContent = `${h.recalled} recalled, ${h.partial} partial, ${h.missed} missed`;
+      el.append(head, meta);
+      histList.append(el);
     }
   }
 }
 
-// ---------- Eval summary loader ----------
+// ---------- Eval Drawer ----------
 async function loadEvalSummary() {
   const wrap = $("evalSummaryWrap");
+  if (!wrap) return;
   try {
     const res = await fetch("/api/eval");
     const data = await res.json();
-    if (!data.ok || !data.eval) {
-      wrap.textContent = "Run npm run eval:prism to generate the 24-item benchmark summary.";
-      return;
-    }
-    const e = data.eval;
-    wrap.innerHTML = "";
-    const p = document.createElement("p");
-    p.className = "hint";
-    p.textContent = `Dataset: ${e.n} labelled items (${(e.languages || []).join(", ")}) run on ${e.ranAt}.`;
-    const table = document.createElement("table");
-    table.className = "eval-table";
-    table.innerHTML = `
-      <thead><tr><th>Model</th><th>Accuracy</th><th>Cohen's kappa</th><th>Median latency</th><th>p90 latency</th><th>Parse errors</th></tr></thead>
-      <tbody>
-        <tr><td><strong>sarvam-prism</strong></td><td>${(e.prism.accuracy * 100).toFixed(1)}%</td><td>${e.prism.kappa}</td><td>${e.prism.medianMs} ms</td><td>${e.prism.p90Ms} ms</td><td>0</td></tr>
-        <tr><td>sarvam-105b-conversations (JSON)</td><td>${(e.chat105b.accuracy * 100).toFixed(1)}%</td><td>${e.chat105b.kappa}</td><td>${e.chat105b.medianMs} ms</td><td>${e.chat105b.p90Ms} ms</td><td>${e.chat105b.parseErrors}</td></tr>
-      </tbody>
+    const s = data.eval || data.summary;
+    if (!res.ok || !data.ok || !s) throw new Error("Eval pending");
+    const p = s.prism;
+    const c = s.chat105b;
+    wrap.innerHTML = `
+      <p class="hint-text" style="margin:0">Balanced <strong>n=${s.n}</strong> recall items across ${s.languages.join(", ")} (ran ${s.ranAt}).</p>
+      <table class="eval-table">
+        <thead>
+          <tr><th>Metric</th><th>sarvam-prism</th><th>sarvam-105b JSON</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Accuracy</td>
+            <td><strong>${(p.accuracy * 100).toFixed(1)}%</strong><div class="eval-bar-track"><div class="eval-bar-fill saffron" style="width:${p.accuracy * 100}%"></div></div></td>
+            <td><strong>${(c.accuracy * 100).toFixed(1)}%</strong><div class="eval-bar-track"><div class="eval-bar-fill" style="width:${c.accuracy * 100}%"></div></div></td>
+          </tr>
+          <tr><td>Cohen's kappa</td><td>${p.kappa.toFixed(4)}</td><td>${c.kappa.toFixed(4)}</td></tr>
+          <tr><td>Median latency</td><td><strong>${p.medianMs} ms</strong></td><td>${c.medianMs} ms</td></tr>
+          <tr><td>p90 latency</td><td>${p.p90Ms} ms</td><td>${c.p90Ms} ms</td></tr>
+          <tr><td>Output tokens</td><td><strong>0 (Rs 0)</strong></td><td>${c.outputTokens}</td></tr>
+          <tr><td>Est. cost (n=24)</td><td><strong>Rs ${p.estimatedCostInr.toFixed(4)}</strong></td><td>Rs ${c.estimatedCostInr.toFixed(4)}</td></tr>
+        </tbody>
+      </table>
+      <p class="hint-text" style="margin:0">Prism mean topProb: ${p.meanTopProb.toFixed(3)}. Uncertain items flagged below 0.65: ${p.uncertainCount} (catching real edge-case errors automatically).</p>
     `;
-    wrap.append(p, table);
   } catch {
-    wrap.textContent = "Could not load eval summary.";
+    wrap.textContent = "Run npm run eval:prism to populate the 24-item benchmark summary.";
   }
 }
 
-// ---------- Library & Inputs ----------
-async function loadBootstrap() {
-  try {
-    const [langRes, passRes] = await Promise.all([
-      fetch("/api/languages").then((r) => r.json()).catch(() => null),
-      fetch("/api/passages").then((r) => r.json())
-    ]);
-    if (langRes?.ok && Array.isArray(langRes.languages) && langRes.languages.length > 0) {
-      state.languages = langRes.languages;
-    }
-    populateLanguageSelects();
-    if (passRes?.ok) {
-      state.passages = passRes.passages || [];
-      renderPassageGrid();
-    }
-  } catch {
-    populateLanguageSelects();
-    $("passageGrid").textContent = "Could not load passages. Check that the server is running.";
-  }
-}
-
-function renderPassageGrid() {
-  const grid = $("passageGrid");
-  grid.innerHTML = "";
+// ---------- Book Spine Rail & Passage Loading ----------
+function renderSpineRail() {
+  const rail = $("spineRail");
+  if (!rail) return;
+  rail.innerHTML = "";
   const list = state.filterLang === "all"
     ? state.passages
     : state.passages.filter((p) => p.language === state.filterLang);
 
-  for (const p of list) {
+  list.forEach((p, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "passage-tile";
+    btn.role = "option";
+    const colorClass = SPINE_COLORS[state.passages.indexOf(p) % SPINE_COLORS.length] || SPINE_COLORS[idx % SPINE_COLORS.length];
+    const isActive = state.currentPassage?.id === p.id;
+    btn.className = `book-spine ${colorClass}${isActive ? " active" : ""}`;
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+
+    const lang = document.createElement("span");
+    lang.className = "spine-lang";
+    lang.textContent = p.language.startsWith("hi") ? "HI · HINDI" : "EN · ENGLISH";
+
+    const title = document.createElement("span");
+    title.className = "spine-title";
+    title.textContent = p.title;
+
+    const author = document.createElement("span");
+    author.className = "spine-author";
+    author.textContent = p.author;
+
+    btn.append(lang, title, author);
     btn.addEventListener("click", () => openLibraryPassage(p.id));
-
-    const top = document.createElement("div");
-    const tag1 = document.createElement("span");
-    tag1.className = "tag";
-    tag1.textContent = p.language.startsWith("hi") ? "हिन्दी" : "English";
-    const tag2 = document.createElement("span");
-    tag2.className = "tag tag-soft";
-    tag2.textContent = p.category;
-    top.append(tag1, tag2);
-
-    const h3 = document.createElement("h3");
-    h3.textContent = p.title;
-    const author = document.createElement("p");
-    author.className = "tile-author";
-    author.textContent = `${p.author} (${p.year})`;
-    const preview = document.createElement("p");
-    preview.className = "tile-preview";
-    preview.textContent = p.preview;
-
-    const meta = document.createElement("div");
-    meta.className = "tile-meta";
-    const words = document.createElement("span");
-    words.textContent = `${p.wordCount} words | ~${p.readMinutes} min`;
-    const cta = document.createElement("strong");
-    cta.style.color = "var(--saffron-dark)";
-    cta.textContent = "Read ->";
-    meta.append(words, cta);
-
-    btn.append(top, h3, author, preview, meta);
-    grid.append(btn);
-  }
+    rail.append(btn);
+  });
 }
 
 async function openLibraryPassage(id) {
   try {
     const res = await fetch(`/api/passages/${encodeURIComponent(id)}`);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Passage not found");
-    startSession(data.passage);
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not load passage");
+    loadPassageOntoDesk(data.passage);
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
-function startSession(passage) {
-  state.currentPassage = passage;
-  state.sessionLang = passage.language || "en-IN";
-  state.analysis = null;
-  state.analysisBase = null;
-  state.cardResult = null;
-  state.cardResultBase = null;
+function loadPassageOntoDesk(passage) {
+  const surface = $("pageSurface");
+  const isSwap = Boolean(state.currentPassage && state.currentPassage.id !== passage.id);
 
-  $("readLangTag").textContent = getLangLabel(state.sessionLang);
-  $("readCategoryTag").textContent = passage.category || "Custom Passage";
-  $("readTitle").textContent = passage.title || "Reading Passage";
-  $("readAuthor").textContent = passage.author ? `${passage.author}${passage.year ? " (" + passage.year + ")" : ""}` : "Custom input";
-  $("readText").textContent = passage.text;
-  $("readSource").textContent = passage.source || "Provided by reader for this local session.";
+  const apply = () => {
+    state.currentPassage = passage;
+    state.analysis = null;
+    state.analysisBase = null;
+    state.cardResult = null;
+    state.cardResultBase = null;
+    state.cardIsSample = false;
+    state.sessionLang = passage.language || "en-IN";
+    state.cardLang = state.sessionLang;
+    state.lastTtsKey = null;
 
-  $("analysisReady").hidden = true;
-  $("readAudioWrap").hidden = true;
-  $("prepareBtn").disabled = false;
-  $("prepareBtn").textContent = "Extract Key Points";
-  $("recallTranscript").value = "";
-  $("sttMeta").textContent = "";
-  $("sessionLangSelect").value = state.sessionLang;
-  switchView("read");
+    if ($("globalLangSelect") && state.languages.some((l) => l.code === state.sessionLang)) {
+      $("globalLangSelect").value = state.sessionLang;
+    }
+    if ($("cardLangSelect") && state.languages.some((l) => l.code === state.cardLang)) {
+      $("cardLangSelect").value = state.cardLang;
+    }
+    updateSpeakerBadge(state.cardLang);
+
+    const idx = state.passages.findIndex((p) => p.id === passage.id);
+    const folioNum = idx >= 0 ? String(idx + 1).padStart(2, "0") : "EX";
+    $("folioStamp").textContent = `FOLIO ${folioNum}`;
+    $("readCategoryTag").textContent = passage.category || "Selected Page";
+    $("readLangTag").textContent = getLangInfo(passage.language).nativeName;
+    $("readTimeMeta").textContent = `~${passage.readMinutes || 1} min read`;
+    $("ribbonText").textContent = getShortLang(passage.language);
+    $("readTitle").textContent = passage.title;
+    $("readAuthor").textContent = `${passage.author || "Public-domain edition"}${passage.year ? ` (${passage.year})` : ""}`;
+
+    const textEl = $("readText");
+    textEl.textContent = passage.text;
+    const isIndic = INDIC_SCRIPT_RE.test(passage.text);
+    textEl.classList.toggle("indic-script", isIndic);
+    textEl.classList.toggle("drop-cap", !isIndic);
+
+    $("readSource").textContent = passage.source || "Reader-supplied text. Processed privately in memory.";
+    $("recallTranscript").value = "";
+    $("sttMeta").textContent = "";
+    $("readAudioWrap").hidden = true;
+    $("prepareBtn").textContent = "Listen & prep gist";
+    $("recallPromptBanner").textContent = "The page is veiled. Explain the key ideas back in your own voice, in English, Hindi, Hinglish, or any of 10 Indian languages.";
+
+    stopCardAudio();
+    renderSpineRail();
+    setAct("read");
+  };
+
+  if (isSwap && surface && !prefersReducedMotion()) {
+    surface.classList.add("switching");
+    setTimeout(() => {
+      apply();
+      surface.classList.remove("switching");
+    }, 180);
+  } else {
+    apply();
+  }
 }
 
-// ---------- Step 1: Analyze, TTS & Language Switch ----------
+// ---------- Act I: Prepare Gist & Listen ----------
 async function handlePrepare() {
   if (!state.currentPassage) return;
   const btn = $("prepareBtn");
   btn.disabled = true;
-  btn.textContent = "Analyzing with Sarvam 105B...";
+  btn.textContent = "Preparing gist...";
   try {
     const data = await apiPost("/api/analyze", {
       text: state.currentPassage.text,
-      language: state.currentPassage.language,
-      title: state.currentPassage.title
+      title: state.currentPassage.title,
+      language: state.currentPassage.language
     });
     state.analysisBase = data;
     state.analysis = data;
-    state.sessionLang = state.currentPassage.language;
-    $("sessionLangSelect").value = state.sessionLang;
+    state.sessionLang = $("globalLangSelect").value || state.currentPassage.language;
     renderAnalysis();
-    recordMetric("Key points", data.model || "sarvam-105b-conversations", data.latencyMs || 0, data.cached ? "cache hit" : "live");
-    showToast(`Ready: ${data.keyPoints.length} key points extracted (hidden for blind recall).`);
+    recordMetric("Prepare gist", data.model || "sarvam-105b", data.latencyMs || 0, data.cached ? "cache hit" : `${data.keyPoints.length} key points`);
+    if (state.sessionLang !== state.currentPassage.language) {
+      await translateAnalysisTo(state.sessionLang);
+    }
+    showToast(data.cached ? "Loaded gist from local cache." : "Gist ready. Close page when you want to speak.");
   } catch (err) {
     showToast(err.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Re-extract Key Points";
+    btn.textContent = state.analysisBase ? "Refresh gist" : "Listen & prep gist";
   }
 }
 
@@ -625,9 +632,9 @@ function renderAnalysis() {
   if (!a) return;
   $("summaryText").textContent = a.summary;
   $("promptText").textContent = a.recallPrompt;
-  $("keyPointCountBadge").textContent = `${a.keyPoints.length} key points hidden until after you speak`;
+  $("keyPointCountBadge").textContent = `${a.keyPoints.length} key points veiled until recall`;
   $("analyzeLatencyBadge").textContent = a.cached
-    ? "Served from local cache"
+    ? "Local cache"
     : `${a.model || "sarvam-105b"}: ${a.latencyMs || 0} ms`;
 
   const ktList = $("keytermsList");
@@ -635,7 +642,7 @@ function renderAnalysis() {
   const terms = a.keyterms || [];
   if (terms.length > 0) {
     $("keytermsRow").hidden = false;
-    for (const t of terms.slice(0, 12)) {
+    for (const t of terms.slice(0, 10)) {
       const span = document.createElement("span");
       span.className = "kt-chip";
       span.textContent = t;
@@ -645,10 +652,11 @@ function renderAnalysis() {
     $("keytermsRow").hidden = true;
   }
   $("analysisReady").hidden = false;
+  $("recallPromptBanner").textContent = a.recallPrompt || $("recallPromptBanner").textContent;
 }
 
-async function switchSessionLang(targetLang) {
-  if (!state.analysisBase || targetLang === state.sessionLang) return;
+async function translateAnalysisTo(targetLang) {
+  if (!state.analysisBase) return;
   if (targetLang === state.currentPassage.language) {
     state.sessionLang = targetLang;
     state.analysis = state.analysisBase;
@@ -656,7 +664,6 @@ async function switchSessionLang(targetLang) {
     return;
   }
   try {
-    showToast(`Translating summary & prompt to ${getLangLabel(targetLang)} via Mayura v1...`);
     const data = await apiPost("/api/translate", {
       sourceLanguage: state.currentPassage.language,
       targetLanguage: targetLang,
@@ -669,26 +676,23 @@ async function switchSessionLang(targetLang) {
       recallPrompt: data.translated[1] || state.analysisBase.recallPrompt
     };
     renderAnalysis();
-    recordMetric("Translate", data.model || "mayura:v1", data.latencyMs || 0, `${targetLang} (${data.chunks || 1} chunk)`);
+    recordMetric("Translate gist", data.model || "mayura:v1", data.latencyMs || 0, targetLang);
   } catch (err) {
-    $("sessionLangSelect").value = state.sessionLang;
     showToast(err.message, true);
   }
 }
 
-async function playTts(text, language, playerId, wrapId, metaId, triggerBtn) {
+async function playInlineTts(text, language, triggerBtn) {
   if (!text) return;
   const orig = triggerBtn.textContent;
   triggerBtn.disabled = true;
-  triggerBtn.textContent = "Generating voice...";
+  triggerBtn.textContent = "Synthesizing...";
   try {
     const data = await apiPost("/api/tts", { text, language });
-    const player = $(playerId);
+    const player = $("readAudioPlayer");
     player.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
-    $(wrapId).hidden = false;
-    if (metaId) {
-      $(metaId).textContent = `${data.model} (${data.speaker})${data.cached ? " - cached" : ` - ${data.latencyMs} ms`}`;
-    }
+    $("readAudioWrap").hidden = false;
+    $("readAudioMeta").textContent = `${data.model} (${data.speaker})${data.cached ? " - cached" : ` - ${data.latencyMs} ms`}`;
     recordMetric("TTS", data.model || "bulbul:v4-flash", data.latencyMs || 0, data.cached ? "cache hit" : data.speaker);
     await player.play().catch(() => {});
   } catch (err) {
@@ -699,30 +703,147 @@ async function playTts(text, language, playerId, wrapId, metaId, triggerBtn) {
   }
 }
 
-// ---------- Step 2: Waveform & Voice Recording ----------
-function drawWaveform() {
-  const canvas = $("waveformCanvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+// ---------- Act II: 60fps Organic Voice Ink-Orb ----------
+class VoiceOrb {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas ? canvas.getContext("2d") : null;
+    this.rafId = null;
+    this.running = false;
+    this.targetLevel = 0;
+    this.level = 0;
+    this.phase = 0;
+    this.ripples = [];
+    this.lastRippleAt = 0;
+  }
 
-  const barCount = state.waveHistory.length;
-  const gap = 3;
-  const barW = (w - gap * (barCount - 1)) / barCount;
-  ctx.fillStyle = state.recorder?.recording ? "#E96C2F" : "#D4CFC2";
+  setLevel(lvl) {
+    this.targetLevel = Math.max(0, Math.min(1, lvl));
+  }
 
-  for (let i = 0; i < barCount; i++) {
-    const amp = Math.max(0.05, state.waveHistory[i]);
-    const barH = amp * (h - 14);
-    const x = i * (barW + gap);
-    const y = (h - barH) / 2;
+  pulse(strength = 0.42) {
+    this.targetLevel = Math.max(this.targetLevel, strength);
+    this.ripples.push({ r: 42, alpha: 0.48, speed: 1.55 });
+  }
+
+  start() {
+    if (!this.canvas || !this.ctx || this.running) return;
+    this.running = true;
+    this.resize();
+    if (prefersReducedMotion()) {
+      this.drawFrame(0);
+      return;
+    }
+    const tick = (now) => {
+      if (!this.running) return;
+      this.drawFrame(now);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  stop() {
+    this.running = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  resize() {
+    if (!this.canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = 196;
+    this.canvas.width = Math.round(size * dpr);
+    this.canvas.height = Math.round(size * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  drawOrganicBlob(cx, cy, baseR, amp, freqA, freqB, phaseShift, fill) {
+    const ctx = this.ctx;
+    const pts = 72;
     ctx.beginPath();
-    ctx.roundRect(x, y, barW, barH, 3);
+    for (let i = 0; i <= pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const wave =
+        Math.sin(a * freqA + this.phase + phaseShift) * amp +
+        Math.cos(a * freqB - this.phase * 1.25 + phaseShift) * (amp * 0.6);
+      const r = baseR + wave;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
     ctx.fill();
   }
+
+  drawFrame(now) {
+    const ctx = this.ctx;
+    const size = 196;
+    const cx = size / 2;
+    const cy = size / 2;
+    const isRecording = Boolean(state.recorder?.recording);
+    const isDark = document.body.classList.contains("dark");
+
+    const decayTarget = isRecording ? this.targetLevel : state.typingPulse;
+    this.level += (decayTarget - this.level) * 0.14;
+    state.typingPulse *= 0.92;
+    this.phase += 0.022 + this.level * 0.045;
+
+    ctx.clearRect(0, 0, size, size);
+
+    if ((isRecording && this.level > 0.12) && now - this.lastRippleAt > 420) {
+      this.ripples.push({ r: 42 + this.level * 12, alpha: 0.36 + this.level * 0.25, speed: 0.85 + this.level * 0.9 });
+      this.lastRippleAt = now;
+    }
+
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.r += rp.speed;
+      rp.alpha *= 0.972;
+      if (rp.alpha < 0.02 || rp.r > 96) {
+        this.ripples.splice(i, 1);
+        continue;
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, rp.r, 0, Math.PI * 2);
+      ctx.strokeStyle = isRecording
+        ? `rgba(233, 108, 47, ${rp.alpha.toFixed(3)})`
+        : `rgba(49, 51, 163, ${(rp.alpha * 0.7).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    const breathe = Math.sin(this.phase * 0.9) * 2.5;
+    const baseR = 46 + this.level * 22 + breathe;
+
+    this.drawOrganicBlob(
+      cx, cy,
+      baseR + 10,
+      3.5 + this.level * 9,
+      3, 5, 0,
+      isDark ? "rgba(140, 146, 255, 0.20)" : "rgba(49, 51, 163, 0.15)"
+    );
+    this.drawOrganicBlob(
+      cx, cy,
+      baseR + 4,
+      3 + this.level * 7,
+      4, 3, 1.9,
+      isRecording ? "rgba(255, 176, 83, 0.34)" : "rgba(255, 176, 83, 0.22)"
+    );
+    this.drawOrganicBlob(
+      cx, cy,
+      baseR - 1,
+      2.5 + this.level * 6,
+      5, 2, 3.8,
+      isRecording ? "rgba(233, 108, 47, 0.36)" : (isDark ? "rgba(233, 108, 47, 0.22)" : "rgba(49, 51, 163, 0.18)")
+    );
+  }
 }
+
+const voiceOrb = new VoiceOrb($("voiceOrbCanvas"));
 
 async function toggleRecording() {
   const btn = $("recordBtn");
@@ -731,76 +852,82 @@ async function toggleRecording() {
   if (!state.recorder || !state.recorder.recording) {
     state.recorder = new WavRecorder({
       maxSeconds: 30,
-      onLevel: (lvl) => {
-        state.waveHistory.shift();
-        state.waveHistory.push(lvl);
-        drawWaveform();
-      },
+      onLevel: (lvl) => voiceOrb.setLevel(lvl),
       onMaxReached: () => {
         if (state.recorder?.recording) toggleRecording();
       }
     });
     try {
       await state.recorder.start();
-      state.recordStartedAt = Date.now();
       btn.classList.add("recording");
-      btn.setAttribute("aria-pressed", "true");
-      label.textContent = "Stop & Transcribe";
-      $("recordHint").textContent = "Listening... tap again when you finish explaining.";
+      btn.setAttribute("aria-label", "Stop recording");
+      label.textContent = "Listening... tap orb to stop";
+      state.recordStartedAt = Date.now();
+      clearInterval(state.recordInterval);
       state.recordInterval = setInterval(() => {
-        const secs = Math.min(30, Math.floor((Date.now() - state.recordStartedAt) / 1000));
-        $("recordTimer").textContent = `00:${String(secs).padStart(2, "0")} / 00:30`;
+        const secs = Math.floor((Date.now() - state.recordStartedAt) / 1000);
+        $("recordTimer").textContent = `00:${String(secs).padStart(2, "0")}`;
       }, 250);
     } catch {
-      showToast("Microphone permission denied. Click 'Try a Hinglish answer' or type below.", true, 4500);
+      showToast("Microphone unavailable. Type your recall below or insert the Hinglish sample.", true, 4500);
     }
     return;
   }
 
   clearInterval(state.recordInterval);
   btn.classList.remove("recording");
-  btn.setAttribute("aria-pressed", "false");
-  btn.disabled = true;
-  label.textContent = "Transcribing (Saaras v4)...";
+  btn.setAttribute("aria-label", "Start speaking your recall");
+  label.textContent = "Transcribing with Saaras v4...";
+  voiceOrb.setLevel(0);
+
+  const wavBlob = await state.recorder.stop();
+  if (!wavBlob) {
+    label.textContent = "Tap orb to speak";
+    return;
+  }
 
   try {
-    const wavBlob = await state.recorder.stop();
-    if (!wavBlob || wavBlob.size < 1000) {
-      throw new Error("Recording was too short. Try speaking for at least 2 seconds.");
-    }
     const audioBase64 = await blobToBase64(wavBlob);
     const data = await apiPost("/api/transcribe", {
       audioBase64,
-      filename: "recall.wav",
-      mimeType: "audio/wav",
+      language: $("globalLangSelect").value || "en-IN",
       keyterms: state.analysisBase?.keyterms || []
     });
-    const current = $("recallTranscript").value.trim();
-    $("recallTranscript").value = current ? `${current} ${data.transcript}` : data.transcript;
-    $("sttMeta").textContent = `Saaras v4 (${data.languageCode || "codemix"}, ${data.keytermsCount} keyterms) - ${data.latencyMs} ms`;
-    recordMetric("STT", data.model || "saaras:v4", data.latencyMs || 0, data.languageCode || "codemix");
-    showToast("Transcription complete. Review or edit, then check your recall.");
+    $("recallTranscript").value = data.transcript || "";
+    $("sttMeta").textContent = `saaras:v4 (${data.languageCode || "auto"}) - ${data.latencyMs} ms, ${data.keytermsCount || 0} keyterms`;
+    recordMetric("Transcribe", data.model || "saaras:v4", data.latencyMs || 0, data.languageCode || "codemix");
+    showToast("Transcript ready. Check your recall with Sarvam Prism.");
   } catch (err) {
     showToast(err.message, true);
   } finally {
-    btn.disabled = false;
-    label.textContent = "Start Speaking";
-    $("recordHint").textContent = "Speak again to append, or edit the transcript directly below.";
+    label.textContent = "Tap orb to speak";
   }
 }
 
-// ---------- Step 3: Score & Recall Mirror ----------
+// ---------- Act III: Prism Recall Scoring & Instant Honest Preview ----------
 async function handleScore() {
   const transcript = $("recallTranscript").value.trim();
   if (transcript.length < 8) {
-    showToast("Please speak or type at least a short sentence about what you remember.", true);
+    showToast("Speak or type at least a short sentence about what you remember.", true);
     return;
   }
   const btn = $("scoreBtn");
   btn.disabled = true;
+  const origHtml = btn.innerHTML;
   btn.textContent = "Scoring with Sarvam Prism...";
 
   try {
+    if (!state.analysisBase) {
+      const a = await apiPost("/api/analyze", {
+        text: state.currentPassage.text,
+        title: state.currentPassage.title,
+        language: state.currentPassage.language
+      });
+      state.analysisBase = a;
+      state.analysis = a;
+      recordMetric("Prepare gist", a.model || "sarvam-105b", a.latencyMs || 0, a.cached ? "cache hit" : `${a.keyPoints.length} key points`);
+    }
+
     const deck = loadJson(STORAGE_KEY_DECK, []);
     const keyPointsWithPrev = state.analysisBase.keyPoints.map((kp) => {
       const prev = deck.find((c) => c.cardId === `${state.currentPassage.id}:${kp.id}`);
@@ -817,47 +944,181 @@ async function handleScore() {
       includeFollowUp: true
     });
 
+    state.cardIsSample = false;
     state.cardResultBase = { ...data, transcript };
     state.cardResult = { ...data, transcript };
     state.cardLang = state.currentPassage.language;
-    $("cardLangSelect").value = state.cardLang;
+    state.lastTtsKey = null;
+    if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
+    updateSpeakerBadge(state.cardLang);
 
     saveSessionToLocal(data);
     renderRecallCard();
     recordMetric("Recall score", data.model || "sarvam-prism", data.latencyMs || 0, `${data.summary.overallPercent}% expected`);
     if (data.followUp?.latencyMs) {
-      recordMetric("Socratic follow-up", data.followUp.model || "sarvam-105b-conversations", data.followUp.latencyMs, "targeted gap");
+      recordMetric("Socratic marginalia", data.followUp.model || "sarvam-105b-conversations", data.followUp.latencyMs, "targeted gap");
     }
-    switchView("card");
+    setAct("mirror");
   } catch (err) {
     showToast(err.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Check My Recall (Prism)";
+    btn.innerHTML = origHtml;
   }
+}
+
+function buildSampleMirror(passage) {
+  const isHi = passage.language?.startsWith("hi");
+  const rawSents = (passage.text || "")
+    .split(/(?<=[.!?।;:])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (passage.id === "en-gitanjali-35" && rawSents.length >= 4) {
+    return {
+      isSample: true,
+      model: "sarvam-prism",
+      latencyMs: 348,
+      usage: { input_tokens: 184, output_tokens: 0 },
+      transcript: "I remember Tagore writes about a fearless mind, free knowledge, and not dividing the world with narrow walls. Something about truth too, but I forgot the desert sand metaphor.",
+      summary: { overallPercent: 64, grade: "solid", recalledCount: 2, partialCount: 1, missedCount: 1, total: 4 },
+      sentenceMap: rawSents.map((text, idx) => {
+        if (idx <= 1) return { text, verdict: "recalled", keyPointIds: ["kp_1"] };
+        if (idx === 2) return { text, verdict: "recalled", keyPointIds: ["kp_2"] };
+        if (idx === 3 || idx === 4) return { text, verdict: "partial", keyPointIds: ["kp_3"] };
+        return { text, verdict: "missed", keyPointIds: ["kp_4"] };
+      }),
+      followUp: {
+        encouragement: "You nailed the opening vision of fearless inquiry and a borderless world.",
+        followUpQuestion: "What vivid image does Tagore use for dead habit swallowing reason?",
+        rereadTip: "Tap the red line on the page, or press play above to hear only what you missed."
+      },
+      items: [
+        {
+          id: "kp_1",
+          point: "A country where the mind is fearless and knowledge is free.",
+          evidence: "Where the mind is without fear and the head is held high; where knowledge is free;",
+          evaluation: { verdict: "recalled", score: 1.88, percent: 94, topProb: 0.91, uncertain: false, probabilities: { missed: 0.02, partial: 0.07, recalled: 0.91 } },
+          nextReview: { dueAt: new Date(Date.now() + 7 * 86400000).toISOString() }
+        },
+        {
+          id: "kp_2",
+          point: "The world must not be divided by narrow domestic walls.",
+          evidence: "where the world has not been broken up into fragments by narrow domestic walls;",
+          evaluation: { verdict: "recalled", score: 1.76, percent: 88, topProb: 0.84, uncertain: false, probabilities: { missed: 0.03, partial: 0.13, recalled: 0.84 } },
+          nextReview: { dueAt: new Date(Date.now() + 3 * 86400000).toISOString() }
+        },
+        {
+          id: "kp_3",
+          point: "Words grounded in truth paired with tireless striving toward perfection.",
+          evidence: "where words come out from the depth of truth; where tireless striving stretches its arms towards perfection;",
+          evaluation: { verdict: "partial", score: 0.96, percent: 48, topProb: 0.58, uncertain: true, probabilities: { missed: 0.23, partial: 0.58, recalled: 0.19 } },
+          nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
+        },
+        {
+          id: "kp_4",
+          point: "Reason must not lose itself in the dreary desert sand of dead habit.",
+          evidence: "where the clear stream of reason has not lost its way into the dreary desert sand of dead habit;",
+          evaluation: { verdict: "missed", score: 0.14, percent: 7, topProb: 0.89, uncertain: false, probabilities: { missed: 0.89, partial: 0.08, recalled: 0.03 } },
+          nextReview: { dueAt: new Date(Date.now() + 3600000).toISOString() }
+        }
+      ]
+    };
+  }
+
+  const pick = (i) => rawSents[Math.min(i, Math.max(0, rawSents.length - 1))] || passage.text.slice(0, 90);
+  const sMap = rawSents.map((text, idx) => {
+    const mod = idx % 3;
+    if (mod === 0) return { text, verdict: "recalled", keyPointIds: ["kp_1"] };
+    if (mod === 1) return { text, verdict: "partial", keyPointIds: ["kp_2"] };
+    return { text, verdict: "missed", keyPointIds: ["kp_3"] };
+  });
+
+  return {
+    isSample: true,
+    model: "sarvam-prism",
+    latencyMs: 351,
+    usage: { input_tokens: 172, output_tokens: 0 },
+    transcript: isHi
+      ? "Mujhe pehla hissa yaad hai, lekin beech ka detail aur aakhri conclusion thoda fuzzy reh gaya."
+      : "I remember the opening idea clearly, though the middle detail and final image slipped my mind.",
+    summary: { overallPercent: 56, grade: "solid", recalledCount: 1, partialCount: 1, missedCount: 1, total: 3 },
+    sentenceMap: sMap,
+    followUp: {
+      encouragement: isHi ? "शुरुआती मुख्य विचार आपने बिल्कुल सही पकड़ा।" : "Good anchor on the opening idea.",
+      followUpQuestion: isHi
+        ? "लेख के अंत में कौन सा मुख्य संदेश छूट गया?"
+        : "Which detail in the closing line shifts the meaning of the page?",
+      rereadTip: "This is a clearly labeled sample preview. Run Blind Recall for a live Prism score."
+    },
+    items: [
+      {
+        id: "kp_1",
+        point: isHi ? "पाठ का शुरुआती मुख्य संदर्भ और विचार।" : "Opening framing and central claim of the page.",
+        evidence: pick(0),
+        evaluation: { verdict: "recalled", score: 1.82, percent: 91, topProb: 0.88, uncertain: false, probabilities: { missed: 0.03, partial: 0.09, recalled: 0.88 } },
+        nextReview: { dueAt: new Date(Date.now() + 7 * 86400000).toISOString() }
+      },
+      {
+        id: "kp_2",
+        point: isHi ? "बीच का सहायक तर्क या उदाहरण।" : "Supporting contrast or turning detail mid-passage.",
+        evidence: pick(1),
+        evaluation: { verdict: "partial", score: 0.98, percent: 49, topProb: 0.59, uncertain: true, probabilities: { missed: 0.21, partial: 0.59, recalled: 0.20 } },
+        nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
+      },
+      {
+        id: "kp_3",
+        point: isHi ? "अंतिम निष्कर्ष और मुख्य छवि।" : "Closing takeaway and concluding image.",
+        evidence: pick(rawSents.length - 1),
+        evaluation: { verdict: "missed", score: 0.16, percent: 8, topProb: 0.87, uncertain: false, probabilities: { missed: 0.87, partial: 0.09, recalled: 0.04 } },
+        nextReview: { dueAt: new Date(Date.now() + 3600000).toISOString() }
+      }
+    ]
+  };
+}
+
+function openSamplePreview() {
+  if (!state.currentPassage) return;
+  const sample = buildSampleMirror(state.currentPassage);
+  state.cardIsSample = true;
+  state.cardResultBase = sample;
+  state.cardResult = sample;
+  state.cardLang = state.currentPassage.language || "en-IN";
+  state.lastTtsKey = null;
+  if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
+  updateSpeakerBadge(state.cardLang);
+  renderRecallCard();
+  setAct("mirror");
 }
 
 function renderRecallMirror(sentenceMap = []) {
   const body = $("recallMirrorBody");
   body.innerHTML = "";
+  const isIndic = INDIC_SCRIPT_RE.test(state.currentPassage?.text || "");
+  body.classList.toggle("indic-script", isIndic);
+
   if (!Array.isArray(sentenceMap) || sentenceMap.length === 0) {
     body.textContent = state.currentPassage?.text || "";
     return;
   }
+
+  let sweepIdx = 0;
   for (const s of sentenceMap) {
     const span = document.createElement("span");
     span.className = `mirror-sent ${s.verdict}`;
     span.textContent = s.text + " ";
-    span.title = s.verdict === "neutral"
-      ? "Background sentence"
-      : `${s.verdict.toUpperCase()} (click to view Prism probability bar)`;
+    if (s.verdict !== "neutral") {
+      span.style.setProperty("--hl-delay", `${sweepIdx * 170}ms`);
+      sweepIdx++;
+      span.title = `${s.verdict.toUpperCase()} - click to view Prism probabilities`;
+    }
     if (s.keyPointIds?.length > 0) {
       span.addEventListener("click", () => {
         const target = document.getElementById(`kp-card-${s.keyPointIds[0]}`);
         if (target) {
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
           target.classList.add("pulse-focus");
-          setTimeout(() => target.classList.remove("pulse-focus"), 1400);
+          setTimeout(() => target.classList.remove("pulse-focus"), 1500);
         }
       });
     }
@@ -869,39 +1130,52 @@ function renderRecallCard() {
   const r = state.cardResult;
   if (!r) return;
   const s = r.summary;
-  $("cardTitle").textContent = state.currentPassage.title;
-  $("cardSubtitle").textContent = state.currentPassage.author || "";
 
   const gradeLabels = {
     strong: "Strong recall",
-    solid: "Solid recall - review the highlighted lines",
+    solid: "Solid recall, mind the amber & red lines",
     "needs-reread": "Worth a quick reread"
   };
   $("cardGradeTag").textContent = gradeLabels[s.grade] || "Recall Mirror";
+  $("cardSampleNote").hidden = !state.cardIsSample;
+  $("mirrorSampleBadge").hidden = !state.cardIsSample;
+
   $("scorePercent").textContent = `${s.overallPercent}%`;
-  const circle = $("scoreCircle");
-  circle.classList.remove("strong", "solid", "needs-reread");
-  circle.classList.add(s.grade);
+  const ring = $("scoreRingFill");
+  const circumference = 232.48;
+  ring.classList.remove("strong", "solid", "needs-reread");
+  ring.classList.add(s.grade || "solid");
+  ring.style.strokeDashoffset = String(circumference);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const targetOffset = circumference * (1 - Math.max(0, Math.min(100, s.overallPercent)) / 100);
+      ring.style.strokeDashoffset = String(targetOffset.toFixed(2));
+    });
+  });
 
   $("countRecalled").textContent = String(s.recalledCount);
   $("countPartial").textContent = String(s.partialCount);
   $("countMissed").textContent = String(s.missedCount);
-  $("cardLatencyMeta").textContent = `sarvam-prism: ${r.latencyMs || 0} ms | ${r.usage?.input_tokens || 0} input tokens | 0 output tokens`;
-  $("cardAudioWrap").hidden = true;
+  $("cardLatencyMeta").textContent = state.cardIsSample
+    ? `Sample preview shape | sarvam-prism calibrated (~${r.latencyMs} ms, 0 output tokens)`
+    : `sarvam-prism: ${r.latencyMs || 0} ms | ${r.usage?.input_tokens || 0} input tokens | 0 output tokens`;
 
+  stopCardAudio();
   renderRecallMirror(r.sentenceMap);
 
   if (r.followUp && (r.followUp.followUpQuestion || r.followUp.encouragement)) {
     $("followUpPanel").hidden = false;
     $("followUpEncouragement").textContent = r.followUp.encouragement || "";
     $("followUpQuestion").textContent = r.followUp.followUpQuestion || "";
-    $("followUpTip").textContent = r.followUp.rereadTip ? `Tip: ${r.followUp.rereadTip}` : "";
+    $("followUpTip").textContent = r.followUp.rereadTip || "";
   } else {
     $("followUpPanel").hidden = true;
   }
 
   const list = $("keypointsResultList");
   list.innerHTML = "";
+  const pendingBars = [];
+
   for (const item of r.items) {
     const ev = item.evaluation;
     const pM = Math.round((ev.probabilities.missed || 0) * 100);
@@ -929,8 +1203,8 @@ function renderRecallCard() {
       pills.append(uPill);
     }
     const sched = document.createElement("span");
-    sched.className = "hint";
-    sched.textContent = item.nextReview ? `Next recheck: ${formatDue(item.nextReview.dueAt)}` : "";
+    sched.className = "kp-sched";
+    sched.textContent = item.nextReview ? `Next: ${formatDue(item.nextReview.dueAt)}` : "";
     head.append(pills, sched);
 
     const point = document.createElement("p");
@@ -945,18 +1219,19 @@ function renderRecallCard() {
     bar.className = "prob-bar";
     const sM = document.createElement("div");
     sM.className = "prob-seg missed";
-    sM.style.width = `${pM}%`;
+    sM.style.width = prefersReducedMotion() ? `${pM}%` : "0%";
     const sP = document.createElement("div");
     sP.className = "prob-seg partial";
-    sP.style.width = `${pP}%`;
+    sP.style.width = prefersReducedMotion() ? `${pP}%` : "0%";
     const sR = document.createElement("div");
     sR.className = "prob-seg recalled";
-    sR.style.width = `${pR}%`;
+    sR.style.width = prefersReducedMotion() ? `${pR}%` : "0%";
     bar.append(sM, sP, sR);
+    pendingBars.push([sM, pM], [sP, pP], [sR, pR]);
 
     const legend = document.createElement("div");
     legend.className = "prob-legend";
-    legend.innerHTML = `<span>Missed: ${pM}%</span><span>Partial: ${pP}%</span><span>Recalled: ${pR}%</span><span>Expected: ${Number(ev.score).toFixed(2)} / 2.00</span><span>topProb: ${topProb.toFixed(2)}</span>`;
+    legend.innerHTML = `<span>Missed ${pM}%</span><span>Partial ${pP}%</span><span>Recalled ${pR}%</span><span>Expected ${Number(ev.score).toFixed(2)}/2</span><span>topProb ${topProb.toFixed(2)}</span>`;
 
     card.append(head, point);
     if (item.evidence) card.append(evidence);
@@ -964,11 +1239,22 @@ function renderRecallCard() {
     list.append(card);
   }
 
+  if (!prefersReducedMotion()) {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        for (const [el, pct] of pendingBars) el.style.width = `${pct}%`;
+      });
+    });
+  }
+
   $("cardTranscriptText").textContent = r.transcript;
 }
 
 async function switchCardLang(targetLang) {
+  updateSpeakerBadge(targetLang);
   if (!state.cardResultBase || targetLang === state.cardLang) return;
+  state.lastTtsKey = null;
+
   if (targetLang === state.currentPassage.language) {
     state.cardLang = targetLang;
     state.cardResult = state.cardResultBase;
@@ -977,7 +1263,7 @@ async function switchCardLang(targetLang) {
   }
 
   try {
-    showToast(`Translating recall card to ${getLangLabel(targetLang)} via Mayura v1...`);
+    showToast(`Translating feedback to ${getLangInfo(targetLang).name} via Mayura v1...`);
     const base = state.cardResultBase;
     const texts = [
       ...base.items.map((i) => i.point),
@@ -994,10 +1280,7 @@ async function switchCardLang(targetLang) {
     state.cardLang = targetLang;
     state.cardResult = {
       ...base,
-      items: base.items.map((item, idx) => ({
-        ...item,
-        point: data.translated[idx] || item.point
-      })),
+      items: base.items.map((item, idx) => ({ ...item, point: data.translated[idx] || item.point })),
       followUp: base.followUp
         ? {
             ...base.followUp,
@@ -1010,8 +1293,78 @@ async function switchCardLang(targetLang) {
     renderRecallCard();
     recordMetric("Translate card", data.model || "mayura:v1", data.latencyMs || 0, targetLang);
   } catch (err) {
-    $("cardLangSelect").value = state.cardLang;
+    if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
     showToast(err.message, true);
+  }
+}
+
+// ---------- "Hear only what I missed (10s)" Audio Player ----------
+function setMissedPulse(active) {
+  document.querySelectorAll(".mirror-sent.missed, .mirror-sent.partial").forEach((el) => {
+    el.classList.toggle("audio-pulse", active);
+  });
+}
+
+function stopCardAudio() {
+  const player = $("cardAudioPlayer");
+  if (player) {
+    player.pause();
+    player.currentTime = 0;
+  }
+  const btn = $("playFeedbackBtn");
+  if (btn) btn.classList.remove("playing");
+  const fill = $("audioProgressFill");
+  if (fill) fill.style.width = "0%";
+  setMissedPulse(false);
+}
+
+async function handleMissedAudioToggle() {
+  const r = state.cardResult;
+  const player = $("cardAudioPlayer");
+  const btn = $("playFeedbackBtn");
+  const meta = $("cardAudioMeta");
+  if (!r || !player || !btn) return;
+
+  if (!player.paused) {
+    player.pause();
+    btn.classList.remove("playing");
+    setMissedPulse(false);
+    return;
+  }
+
+  const missed = r.items.filter((i) => i.evaluation.verdict !== "recalled");
+  const isHi = state.cardLang.startsWith("hi");
+  const concise = missed.slice(0, 2).map((m) => m.point).join(". ").slice(0, 240);
+  const text = missed.length === 0
+    ? (isHi ? "शाबाश! आपने सभी मुख्य बिंदु सही से याद रखे।" : "Great work! You recalled every key point clearly.")
+    : (isHi ? `ये बिंदु दोबारा देखिए: ${concise}` : `Here is what you missed: ${concise}`);
+
+  const ttsKey = `${state.cardLang}|${text}`;
+  if (state.lastTtsKey === ttsKey && player.src) {
+    btn.classList.add("playing");
+    setMissedPulse(true);
+    await player.play().catch(() => {});
+    return;
+  }
+
+  btn.disabled = true;
+  meta.textContent = `Synthesizing ${getLangInfo(state.cardLang).speaker} via Bulbul v4 Flash...`;
+  try {
+    const data = await apiPost("/api/tts", { text, language: state.cardLang });
+    player.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
+    state.lastTtsKey = ttsKey;
+    updateSpeakerBadge(state.cardLang);
+    $("cardSpeakerBadge").textContent = data.speaker || getLangInfo(state.cardLang).speaker;
+    meta.textContent = `${data.model} - ${data.cached ? "served from cache" : `${data.latencyMs} ms`}`;
+    recordMetric("Missed-only TTS", data.model || "bulbul:v4-flash", data.latencyMs || 0, data.cached ? "cache hit" : data.speaker);
+    btn.classList.add("playing");
+    setMissedPulse(true);
+    await player.play().catch(() => {});
+  } catch (err) {
+    meta.textContent = err.message;
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1023,7 +1376,7 @@ async function handleDocFile(file) {
     return;
   }
   const status = $("docStatus");
-  status.textContent = `Submitting "${file.name}" to Sarvam Document AI (sarvam-vision-v1)...`;
+  status.textContent = `Submitting "${file.name}" to Sarvam Document AI...`;
   try {
     const fileBase64 = await blobToBase64(file);
     const language = $("docLang").value;
@@ -1040,176 +1393,233 @@ async function handleDocFile(file) {
       await new Promise((r) => setTimeout(r, 5000));
       const res = await fetch(`/api/doc/status/${encodeURIComponent(submitted.jobId)}`);
       const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Document AI polling failed");
-      }
+      if (!res.ok || !data.ok) throw new Error(data.error || "Document AI polling failed");
       if (data.done) {
         result = data;
         break;
       }
     }
-    if (!result) {
-      throw new Error("Document AI job timed out. Try a smaller 1 to 2 page scan.");
-    }
+    if (!result) throw new Error("Document AI job timed out. Try a smaller 1 to 2 page scan.");
     const elapsed = Date.now() - startMs;
     $("docExtractedText").value = result.markdown || "";
     $("docMeta").textContent = `Parsed ${result.pagesProcessed || 1} page(s) via ${result.model} in ${elapsed} ms`;
     $("docPreviewWrap").hidden = false;
-    status.textContent = "Parse complete. Edit if needed and click Use This Page.";
-    recordMetric("Document AI", result.model || "sarvam-vision-v1", elapsed, file.name);
+    status.textContent = "Extraction complete. Review below and open on desk.";
+    recordMetric("Document AI", result.model || "sarvam-vision-v1", elapsed, `${result.pagesProcessed || 1} page(s)`);
   } catch (err) {
-    status.textContent = `Error: ${err.message}`;
+    status.textContent = "";
     showToast(err.message, true);
   }
 }
 
-// ---------- Wire Events ----------
-document.addEventListener("DOMContentLoaded", () => {
-  if (localStorage.getItem(STORAGE_KEY_THEME) === "dark") {
-    document.body.classList.add("theme-dark");
-    $("themeToggleBtn").textContent = "Paper";
+// ---------- Bootstrap & Event Wiring ----------
+async function loadBootstrap() {
+  try {
+    const [langRes, passRes] = await Promise.all([
+      fetch("/api/languages"),
+      fetch("/api/passages")
+    ]);
+    const langData = await langRes.json();
+    const passData = await passRes.json();
+    if (langData.ok && Array.isArray(langData.languages)) {
+      state.languages = langData.languages;
+    }
+    if (passData.ok && Array.isArray(passData.passages)) {
+      state.passages = passData.passages;
+    }
+  } catch {
+    showToast("Could not reach backend API. Reload to retry.", true);
   }
-  loadBootstrap();
+
+  populateLanguageSelects();
+  renderSpineRail();
   updateShelfStats();
-  drawWaveform();
+  loadEvalSummary();
 
-  $("themeToggleBtn").addEventListener("click", () => {
-    const dark = document.body.classList.toggle("theme-dark");
-    localStorage.setItem(STORAGE_KEY_THEME, dark ? "dark" : "paper");
-    $("themeToggleBtn").textContent = dark ? "Paper" : "Night";
+  if (state.passages.length > 0) {
+    await openLibraryPassage(state.passages[0].id);
+  }
+}
+
+function applyTheme(dark) {
+  document.body.classList.toggle("dark", dark);
+  localStorage.setItem(STORAGE_KEY_THEME, dark ? "dark" : "light");
+  const label = $("themeLabel");
+  if (label) label.textContent = dark ? "Day" : "Lamp";
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  applyTheme(localStorage.getItem(STORAGE_KEY_THEME) === "dark");
+  loadBootstrap();
+
+  $("navHomeBtn").addEventListener("click", () => setAct("read"));
+  $("themeToggleBtn").addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
+  $("openShelfBtn").addEventListener("click", (e) => openOverlay("shelfDrawer", e.currentTarget));
+  $("openStackBtn").addEventListener("click", (e) => openOverlay("stackDrawer", e.currentTarget));
+  $("globalLangSelect").addEventListener("change", (e) => {
+    const lang = e.target.value;
+    state.sessionLang = lang;
+    updateSpeakerBadge(lang);
+    if (state.act === "read" && state.analysisBase) translateAnalysisTo(lang);
+    if (state.act === "mirror" && state.cardResultBase) {
+      if ($("cardLangSelect")) $("cardLangSelect").value = lang;
+      switchCardLang(lang);
+    }
   });
 
-  $("navHomeBtn").addEventListener("click", () => switchView("home"));
-  document.querySelectorAll(".nav-tab").forEach((tab) => {
-    tab.addEventListener("click", () => switchView(tab.dataset.view));
-  });
-
-  $("heroStartBtn").addEventListener("click", () => openLibraryPassage("hi-idgah"));
-  $("heroSampleShelfBtn").addEventListener("click", loadSampleShelf);
-  $("deckSampleBtn").addEventListener("click", loadSampleShelf);
-  $("resetSampleShelfBtn").addEventListener("click", clearLocalShelf);
-  $("openDeckQuickBtn").addEventListener("click", () => switchView("deck"));
-
-  document.querySelectorAll(".mode-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const mode = tab.dataset.mode;
-      document.querySelectorAll(".mode-tab").forEach((t) => t.classList.toggle("active", t === tab));
-      document.querySelectorAll(".mode-pane").forEach((p) => {
-        const match = p.id === `mode-${mode}`;
-        p.hidden = !match;
-        p.classList.toggle("active", match);
-      });
+  document.querySelectorAll(".act-step").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.actTarget;
+      if (target === "read") setAct("read");
+      if (target === "recall") setAct("recall");
+      if (target === "mirror") {
+        if (state.cardResult) setAct("mirror");
+        else openSamplePreview();
+      }
     });
   });
 
-  document.querySelectorAll(".chip[data-lang-filter]").forEach((chip) => {
+  $("closePageBtn").addEventListener("click", () => setAct("recall"));
+  $("prepareBtn").addEventListener("click", handlePrepare);
+  $("previewMirrorBtn").addEventListener("click", openSamplePreview);
+  $("playSummaryBtn").addEventListener("click", (e) => playInlineTts(state.analysis?.summary, state.sessionLang, e.currentTarget));
+  $("playPromptBtn").addEventListener("click", (e) => playInlineTts(state.analysis?.recallPrompt, state.sessionLang, e.currentTarget));
+
+  $("backToReadBtn").addEventListener("click", () => {
+    if (state.recorder?.recording) toggleRecording();
+    setAct("read");
+  });
+  $("recordBtn").addEventListener("click", toggleRecording);
+  $("recallTranscript").addEventListener("input", () => {
+    state.typingPulse = Math.min(0.45, state.typingPulse + 0.14);
+  });
+  $("recallTranscript").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      handleScore();
+    }
+  });
+  $("fillSampleBtn").addEventListener("click", () => {
+    const isHi = state.currentPassage?.language?.startsWith("hi");
+    const first = state.analysisBase?.keyPoints?.[0]?.point || (isHi ? "मुख्य विचार" : "a fearless mind and free knowledge");
+    $("recallTranscript").value = isHi
+      ? `Mujhe yaad hai ki main baat yeh thi: ${first}. Baaki points abhi thoda fuzzy hain.`
+      : `I remember ${first}, and not breaking the world into fragments. Baaki closing metaphor abhi fuzzy hai.`;
+    voiceOrb.pulse(0.65);
+  });
+  $("scoreBtn").addEventListener("click", handleScore);
+  $("instantDemoFromRecallBtn").addEventListener("click", openSamplePreview);
+
+  $("cardLangSelect").addEventListener("change", (e) => switchCardLang(e.target.value));
+  $("playFeedbackBtn").addEventListener("click", handleMissedAudioToggle);
+  $("cardAudioPlayer").addEventListener("timeupdate", () => {
+    const p = $("cardAudioPlayer");
+    if (p.duration > 0) {
+      $("audioProgressFill").style.width = `${Math.min(100, (p.currentTime / p.duration) * 100)}%`;
+    }
+  });
+  $("cardAudioPlayer").addEventListener("ended", () => {
+    $("playFeedbackBtn").classList.remove("playing");
+    $("audioProgressFill").style.width = "100%";
+    setMissedPulse(false);
+    setTimeout(() => { $("audioProgressFill").style.width = "0%"; }, 650);
+  });
+  $("retryRecallBtn").addEventListener("click", () => {
+    $("recallTranscript").value = "";
+    stopCardAudio();
+    setAct("recall");
+  });
+  $("saveShelfBtn").addEventListener("click", () => {
+    if (state.cardIsSample) {
+      showToast("Sample preview is not saved to your real shelf. Run Blind Recall to log a session.");
+      return;
+    }
+    updateShelfStats();
+    showToast("Saved to your local Shelf & 1d/3d/7d recheck queue.");
+  });
+  $("newPassageBtn").addEventListener("click", () => {
+    stopCardAudio();
+    setAct("read");
+  });
+
+  document.querySelectorAll(".filter-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
-      state.filterLang = chip.dataset.langFilter;
-      document.querySelectorAll(".chip[data-lang-filter]").forEach((c) => c.classList.toggle("active", c === chip));
-      renderPassageGrid();
+      document.querySelectorAll(".filter-chip").forEach((c) => {
+        c.classList.remove("active");
+        c.setAttribute("aria-selected", "false");
+      });
+      chip.classList.add("active");
+      chip.setAttribute("aria-selected", "true");
+      state.filterLang = chip.dataset.filter;
+      renderSpineRail();
     });
   });
+
+  $("openPasteModalBtn").addEventListener("click", (e) => openOverlay("pasteModal", e.currentTarget));
+  $("openUploadModalBtn").addEventListener("click", (e) => openOverlay("uploadModal", e.currentTarget));
+
+  $("deckSampleBtn").addEventListener("click", loadSampleShelf);
+  $("clearHistoryBtn").addEventListener("click", clearLocalShelf);
 
   $("pasteText").addEventListener("input", () => {
-    $("pasteCharCount").textContent = `${$("pasteText").value.length.toLocaleString()} / 12,000 characters`;
+    $("pasteCharCount").textContent = `${$("pasteText").value.length} characters`;
   });
-
   $("pasteForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("pasteText").value.trim();
-    if (text.length < 30) {
-      showToast("Paste at least 30 characters to start a recall session.", true);
+    if (text.length < 100) {
+      showToast("Please paste at least 100 characters.", true);
       return;
     }
-    const lang = $("pasteLang").value;
-    startSession({
-      id: "custom-" + Date.now(),
+    closeAllOverlays();
+    loadPassageOntoDesk({
+      id: `custom-${Date.now()}`,
       title: $("pasteTitle").value.trim() || "Pasted Passage",
-      author: "Custom text",
-      year: "",
-      language: lang,
-      category: "Pasted",
-      source: "Pasted locally in browser.",
+      author: "Your reading shelf",
+      language: $("pasteLang").value,
+      category: "Custom Page",
+      readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
+      source: "Pasted text (processed privately; never stored on server).",
       text
     });
   });
 
   $("chooseDocBtn").addEventListener("click", () => $("docFileInput").click());
   $("docFileInput").addEventListener("change", (e) => handleDocFile(e.target.files?.[0]));
-  const dropZone = $("dropZone");
-  dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag"); });
-  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag"));
-  dropZone.addEventListener("drop", (e) => {
+  const dz = $("dropZone");
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", (e) => {
     e.preventDefault();
-    dropZone.classList.remove("drag");
+    dz.classList.remove("dragover");
     handleDocFile(e.dataTransfer?.files?.[0]);
   });
   $("useDocBtn").addEventListener("click", () => {
     const text = $("docExtractedText").value.trim();
-    if (text.length < 30) {
-      showToast("Extracted text is too short to start a session.", true);
+    if (text.length < 80) {
+      showToast("Extracted text looks too short.", true);
       return;
     }
-    startSession({
-      id: "doc-" + Date.now(),
+    closeAllOverlays();
+    loadPassageOntoDesk({
+      id: `scan-${Date.now()}`,
       title: "Scanned Book Page",
-      author: "Document AI",
-      year: "",
+      author: "Document AI (sarvam-vision-v1)",
       language: $("docLang").value,
-      category: "Uploaded Page",
-      source: "Extracted via Sarvam Document AI (sarvam-vision-v1).",
+      category: "Scanned Page",
+      readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
+      source: "Extracted via Sarvam Document AI.",
       text
     });
   });
 
-  $("sessionLangSelect").addEventListener("change", (e) => switchSessionLang(e.target.value));
-  $("prepareBtn").addEventListener("click", handlePrepare);
-  $("playSummaryBtn").addEventListener("click", (e) => {
-    playTts(state.analysis?.summary, state.sessionLang, "readAudioPlayer", "readAudioWrap", "readAudioMeta", e.currentTarget);
+  $("drawerScrim").addEventListener("click", closeAllOverlays);
+  document.querySelectorAll("[data-close-drawer], [data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", closeAllOverlays);
   });
-  $("playPromptBtn").addEventListener("click", (e) => {
-    playTts(state.analysis?.recallPrompt, state.sessionLang, "readAudioPlayer", "readAudioWrap", "readAudioMeta", e.currentTarget);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeOverlay) {
+      closeAllOverlays();
+    }
   });
-  $("backToHomeBtn").addEventListener("click", () => switchView("home"));
-  $("goToRecallBtn").addEventListener("click", () => {
-    $("recallTitle").textContent = state.currentPassage?.title || "Explain what you remember";
-    $("recallPromptBanner").textContent = state.analysis?.recallPrompt || "";
-    switchView("recall");
-  });
-
-  $("backToReadBtn").addEventListener("click", () => switchView("read"));
-  $("recordBtn").addEventListener("click", toggleRecording);
-  $("fillSampleBtn").addEventListener("click", () => {
-    const first = state.analysisBase?.keyPoints?.[0]?.point || "the main idea";
-    const isHi = state.currentPassage?.language?.startsWith("hi");
-    $("recallTranscript").value = isHi
-      ? `Mujhe yaad hai ki main baat yeh thi: ${first}. Baaki points abhi fuzzy hain.`
-      : `I remember the first main idea: ${first}. Baaki details thoda fuzzy hain abhi.`;
-  });
-  $("scoreBtn").addEventListener("click", handleScore);
-
-  $("cardLangSelect").addEventListener("change", (e) => switchCardLang(e.target.value));
-  $("playFeedbackBtn").addEventListener("click", (e) => {
-    const r = state.cardResult;
-    if (!r) return;
-    const missed = r.items.filter((i) => i.evaluation.verdict !== "recalled");
-    const isHi = state.cardLang.startsWith("hi");
-    const concise = missed.slice(0, 2).map((m) => m.point).join(". ").slice(0, 240);
-    const text = missed.length === 0
-      ? (isHi ? "शाबाश! आपने सभी मुख्य बिंदु सही से याद रखे।" : "Great work! You recalled every key point clearly.")
-      : (isHi
-          ? `ये बिंदु दोबारा देखिए: ${concise}`
-          : `Here is what you missed: ${concise}`);
-    playTts(text, state.cardLang, "cardAudioPlayer", "cardAudioWrap", "cardAudioMeta", e.currentTarget);
-  });
-  $("saveShelfBtn").addEventListener("click", () => {
-    updateShelfStats();
-    showToast("Saved to your local Shelf & 1d/3d/7d recheck queue.");
-  });
-  $("retryRecallBtn").addEventListener("click", () => {
-    $("recallTranscript").value = "";
-    switchView("recall");
-  });
-  $("newPassageBtn").addEventListener("click", () => switchView("home"));
-  $("clearHistoryBtn").addEventListener("click", clearLocalShelf);
 });
