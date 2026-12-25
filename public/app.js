@@ -14,6 +14,41 @@ const SPINE_COLORS = [
   "spine-teal"
 ];
 
+
+const SPINE_LANG_LABELS = {
+  "en-IN": "EN · ENGLISH",
+  "hi-IN": "HI · हिन्दी",
+  "bn-IN": "BN · বাংলা",
+  "ta-IN": "TA · தமிழ்",
+  "te-IN": "TE · తెలుగు",
+  "kn-IN": "KN · ಕನ್ನಡ",
+  "ml-IN": "ML · മലയാളം",
+  "mr-IN": "MR · मराठी",
+  "gu-IN": "GU · ગુજરાતી",
+  "pa-IN": "PA · ਪੰਜਾਬੀ",
+  "od-IN": "OD · ଓଡ଼ିଆ"
+};
+
+function spineLangLabel(code) {
+  return SPINE_LANG_LABELS[code] || `${getShortLang(code)}`;
+}
+
+const SCRIPT_PREVIEW_LINES = {
+  "en-IN": "Read the page, close it, and tell me what stayed with you.",
+  "hi-IN": "पन्ना पढ़िए, उसे बंद कीजिए, और बताइए कि क्या याद रहा।",
+  "bn-IN": "পাতাটি পড়ুন, বন্ধ করুন, আর বলুন কী মনে রইল।",
+  "ta-IN": "பக்கத்தைப் படியுங்கள், மூடுங்கள், நினைவில் நின்றதைச் சொல்லுங்கள்.",
+  "te-IN": "పేజీ చదవండి, మూసివేయండి, గుర్తున్నది చెప్పండి.",
+  "kn-IN": "ಪುಟ ಓದಿ, ಮುಚ್ಚಿ, ನೆನಪಿನಲ್ಲಿ ಉಳಿದದ್ದನ್ನು ಹೇಳಿ.",
+  "ml-IN": "പേജ് വായിക്കൂ, അടയ്ക്കൂ, ഓർമ്മയിൽ നിന്നത് പറയൂ.",
+  "mr-IN": "पान वाचा, ते बंद करा, आणि काय लक्षात राहिले ते सांगा.",
+  "gu-IN": "પાનું વાંચો, બંધ કરો, અને શું યાદ રહ્યું તે કહો.",
+  "pa-IN": "ਪੰਨਾ ਪੜ੍ਹੋ, ਬੰਦ ਕਰੋ, ਅਤੇ ਦੱਸੋ ਕੀ ਯਾਦ ਰਿਹਾ।",
+  "od-IN": "ପୃଷ୍ଠା ପଢ଼ନ୍ତୁ, ବନ୍ଦ କରନ୍ତୁ, କଣ ମନେ ରହିଲା କୁହନ୍ତୁ।"
+};
+
+const RIBBON_CODES = ["hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"];
+
 const INDIC_SCRIPT_RE = /[\u0900-\u0D7F]/;
 
 const FALLBACK_LANGUAGES = [
@@ -304,12 +339,12 @@ function loadSampleShelf() {
   const sampleHistory = [
     { at: new Date(now).toISOString(), passageId: "hi-idgah", title: "ईदगाह (अंश)", language: "hi-IN", percent: 84, grade: "strong", recalled: 3, partial: 1, missed: 0, total: 4 },
     { at: new Date(now - dayMs).toISOString(), passageId: "en-gitanjali-35", title: "Gitanjali, Verse 35", language: "en-IN", percent: 72, grade: "solid", recalled: 2, partial: 1, missed: 1, total: 4 },
-    { at: new Date(now - 2 * dayMs).toISOString(), passageId: "en-self-reliance", title: "Self-Reliance (Excerpt)", language: "en-IN", percent: 61, grade: "solid", recalled: 2, partial: 0, missed: 1, total: 3 }
+    { at: new Date(now - 2 * dayMs).toISOString(), passageId: "ta-tirukkural-1", title: "திருக்குறள், கடவுள் வாழ்த்து", language: "ta-IN", percent: 61, grade: "solid", recalled: 2, partial: 0, missed: 1, total: 3 }
   ];
   const sampleDeck = [
     { cardId: "hi-idgah:kp_3", passageId: "hi-idgah", passageTitle: "ईदगाह (अंश)", passageLanguage: "hi-IN", point: "Hamid buys an iron chimta so Amina's fingers do not burn on the tawa.", verdict: "missed", percent: 18, dueAt: new Date(now - 3600000).toISOString(), intervalDays: 1, reps: 0, ease: 2.5 },
     { cardId: "en-gitanjali-35:kp_2", passageId: "en-gitanjali-35", passageTitle: "Gitanjali, Verse 35", passageLanguage: "en-IN", point: "Clear stream of reason must not lose its way in dead habit.", verdict: "partial", percent: 56, dueAt: new Date(now + 2 * dayMs).toISOString(), intervalDays: 3, reps: 1, ease: 2.5 },
-    { cardId: "en-self-reliance:kp_1", passageId: "en-self-reliance", passageTitle: "Self-Reliance (Excerpt)", passageLanguage: "en-IN", point: "Envy is ignorance and imitation is suicide.", verdict: "recalled", percent: 91, dueAt: new Date(now + 6 * dayMs).toISOString(), intervalDays: 7, reps: 2, ease: 2.6 }
+    { cardId: "ta-tirukkural-1:kp_1", passageId: "ta-tirukkural-1", passageTitle: "திருக்குறள், கடவுள் வாழ்த்து", passageLanguage: "ta-IN", point: "கற்றதன் பயன் மெய்யறிவுடையவனின் திருவடிகளை வணங்குவது.", verdict: "recalled", percent: 91, dueAt: new Date(now + 6 * dayMs).toISOString(), intervalDays: 7, reps: 2, ease: 2.6 }
   ];
   saveJson(STORAGE_KEY_HISTORY, sampleHistory);
   saveJson(STORAGE_KEY_DECK, sampleDeck);
@@ -463,29 +498,119 @@ async function loadEvalSummary() {
     if (!res.ok || !data.ok || !s) throw new Error("Eval pending");
     const p = s.prism;
     const c = s.chat105b;
+    const h = s.hybrid;
+    const pct = (x) => `${(Number(x) * 100).toFixed(1)}%`;
+    const rows = [
+      { name: "System-1: sarvam-prism", m: p, cls: "saffron" },
+      { name: "System-2: sarvam-105b JSON", m: c, cls: "" },
+      ...(h ? [{ name: "Hybrid: Prism, escalate topProb < 0.65 to 105B", m: h, cls: "hybrid" }] : [])
+    ];
+    const body = rows.map(({ name, m, cls }) => `
+      <tr class="${cls === "hybrid" ? "eval-hybrid-row" : ""}">
+        <td>${name}</td>
+        <td><strong>${pct(m.accuracy)}</strong> (${Math.round(m.accuracy * m.n)}/${m.n})<div class="eval-bar-track"><div class="eval-bar-fill ${cls}" style="width:${m.accuracy * 100}%"></div></div></td>
+        <td>${Number(m.kappa).toFixed(4)}</td>
+        <td>${m.medianMs} ms</td>
+        <td>${m.p90Ms} ms</td>
+        <td>${m.escalationRate == null ? "n/a" : `${(m.escalationRate * 100).toFixed(1)}% (${m.escalatedCount}/${m.n})`}</td>
+        <td>Rs ${Number(m.estimatedCostInr).toFixed(4)}</td>
+      </tr>`).join("");
+    const escalated = Array.isArray(s.escalatedItems) ? s.escalatedItems : [];
+    const badges = escalated.map((e) => `<span class="escalated-pill" title="Prism said ${e.prism} (topProb ${Number(e.prismTopProb).toFixed(2)}); 105B re-grade: ${e.hybrid}; gold: ${e.gold}">${e.id} · ${e.lang}</span>`).join("");
     wrap.innerHTML = `
-      <p class="hint-text" style="margin:0">Balanced <strong>n=${s.n}</strong> recall items across ${s.languages.join(", ")} (ran ${s.ranAt}).</p>
-      <table class="eval-table">
+      <p class="hint-text" style="margin:0">Balanced <strong>n=${s.n}</strong> recall items across ${s.languages.length} languages: ${s.languages.join(", ")} (ran ${s.ranAt}). Same items for all three graders.</p>
+      <div class="eval-scroll">
+      <table class="eval-table eval-table-3">
         <thead>
-          <tr><th>Metric</th><th>sarvam-prism</th><th>sarvam-105b JSON</th></tr>
+          <tr><th>Grader</th><th>Accuracy</th><th>Kappa</th><th>Median</th><th>p90</th><th>Escalated</th><th>Est. cost</th></tr>
         </thead>
-        <tbody>
-          <tr>
-            <td>Accuracy</td>
-            <td><strong>${(p.accuracy * 100).toFixed(1)}%</strong><div class="eval-bar-track"><div class="eval-bar-fill saffron" style="width:${p.accuracy * 100}%"></div></div></td>
-            <td><strong>${(c.accuracy * 100).toFixed(1)}%</strong><div class="eval-bar-track"><div class="eval-bar-fill" style="width:${c.accuracy * 100}%"></div></div></td>
-          </tr>
-          <tr><td>Cohen's kappa</td><td>${p.kappa.toFixed(4)}</td><td>${c.kappa.toFixed(4)}</td></tr>
-          <tr><td>Median latency</td><td><strong>${p.medianMs} ms</strong></td><td>${c.medianMs} ms</td></tr>
-          <tr><td>p90 latency</td><td>${p.p90Ms} ms</td><td>${c.p90Ms} ms</td></tr>
-          <tr><td>Output tokens</td><td><strong>0 (Rs 0)</strong></td><td>${c.outputTokens}</td></tr>
-          <tr><td>Est. cost (n=24)</td><td><strong>Rs ${p.estimatedCostInr.toFixed(4)}</strong></td><td>Rs ${c.estimatedCostInr.toFixed(4)}</td></tr>
+        <tbody>${body}
         </tbody>
       </table>
-      <p class="hint-text" style="margin:0">Prism mean topProb: ${p.meanTopProb.toFixed(3)}. Uncertain items flagged below 0.65: ${p.uncertainCount} (catching real edge-case errors automatically).</p>
+      </div>
+      <p class="hint-text" style="margin:0">Prism mean topProb: ${Number(p.meanTopProb).toFixed(3)}. Uncertain items (topProb &lt; 0.65): ${p.uncertainCount}. The hybrid keeps Prism's speed on confident lines and asks 105B only about the unsure ones.</p>
+      ${badges ? `<div class="escalated-list"><span class="stamp-mini">105B RE-GRADED</span>${badges}</div>` : ""}
     `;
   } catch {
-    wrap.textContent = "Run npm run eval:prism to populate the 24-item benchmark summary.";
+    wrap.textContent = "Run npm run eval:prism to populate the 30-item benchmark summary.";
+  }
+}
+
+
+// ---------- 10-script comfort language ribbon ----------
+function renderScriptRibbon() {
+  const track = $("scriptRibbonTrack");
+  if (!track) return;
+  track.innerHTML = "";
+  RIBBON_CODES.forEach((code, idx) => {
+    const info = getLangInfo(code);
+    if (idx > 0) {
+      const dot = document.createElement("span");
+      dot.className = "script-dot";
+      dot.setAttribute("aria-hidden", "true");
+      dot.textContent = "·";
+      track.append(dot);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "script-chip";
+    btn.dataset.lang = code;
+    btn.lang = code.split("-")[0];
+    btn.textContent = info.nativeName;
+    btn.title = `${info.name}: use this voice and feedback language`;
+    btn.setAttribute("aria-pressed", state.sessionLang === code ? "true" : "false");
+    btn.classList.toggle("active", state.sessionLang === code);
+    btn.addEventListener("click", () => chooseComfortLanguage(code));
+    track.append(btn);
+  });
+  const voice = $("scriptRibbonVoice");
+  if (voice) voice.textContent = getLangInfo(state.sessionLang).speaker || "";
+}
+
+function chooseComfortLanguage(code) {
+  state.sessionLang = code;
+  if ($("globalLangSelect")) $("globalLangSelect").value = code;
+  updateSpeakerBadge(code);
+  renderScriptRibbon();
+  if (state.act === "read" && state.analysisBase) translateAnalysisTo(code);
+  if (state.act === "mirror" && state.cardResultBase) {
+    if ($("cardLangSelect")) $("cardLangSelect").value = code;
+    switchCardLang(code);
+  }
+}
+
+let previewStopTimer = null;
+async function playScriptPreview() {
+  const audio = $("scriptPreviewAudio");
+  const btn = $("scriptPreviewBtn");
+  if (!audio) return;
+  const lang = RIBBON_CODES.includes(state.sessionLang) || state.sessionLang === "en-IN" ? state.sessionLang : "en-IN";
+  const text = SCRIPT_PREVIEW_LINES[lang] || SCRIPT_PREVIEW_LINES["en-IN"];
+  clearTimeout(previewStopTimer);
+  if (!audio.paused) {
+    audio.pause();
+    btn?.classList.remove("playing");
+    return;
+  }
+  btn?.classList.add("loading");
+  try {
+    const data = await apiPost("/api/tts", { text, language: lang });
+    audio.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
+    await audio.play();
+    btn?.classList.remove("loading");
+    btn?.classList.add("playing");
+    previewStopTimer = setTimeout(() => {
+      audio.pause();
+      btn?.classList.remove("playing");
+    }, 3000);
+    audio.onended = () => {
+      clearTimeout(previewStopTimer);
+      btn?.classList.remove("playing");
+    };
+    recordMetric("Voice preview", data.model || "bulbul:v4-flash", data.latencyMs || 0, `${lang}${data.cached ? " cache hit" : ""}`);
+  } catch (err) {
+    btn?.classList.remove("loading");
+    showToast(err.message, true);
   }
 }
 
@@ -509,7 +634,7 @@ function renderSpineRail() {
 
     const lang = document.createElement("span");
     lang.className = "spine-lang";
-    lang.textContent = p.language.startsWith("hi") ? "HI · HINDI" : "EN · ENGLISH";
+    lang.textContent = spineLangLabel(p.language);
 
     const title = document.createElement("span");
     title.className = "spine-title";
@@ -558,6 +683,7 @@ function loadPassageOntoDesk(passage) {
       $("cardLangSelect").value = state.cardLang;
     }
     updateSpeakerBadge(state.cardLang);
+    renderScriptRibbon();
 
     const idx = state.passages.findIndex((p) => p.id === passage.id);
     const folioNum = idx >= 0 ? String(idx + 1).padStart(2, "0") : "EX";
@@ -979,6 +1105,7 @@ function buildSampleMirror(passage) {
       isSample: true,
       model: "sarvam-prism",
       latencyMs: 348,
+      escalatedCount: 1,
       usage: { input_tokens: 184, output_tokens: 0 },
       transcript: "I remember Tagore writes about a fearless mind, free knowledge, and not dividing the world with narrow walls. Something about truth too, but I forgot the desert sand metaphor.",
       summary: { overallPercent: 64, grade: "solid", recalledCount: 2, partialCount: 1, missedCount: 1, total: 4 },
@@ -1012,7 +1139,7 @@ function buildSampleMirror(passage) {
           id: "kp_3",
           point: "Words grounded in truth paired with tireless striving toward perfection.",
           evidence: "where words come out from the depth of truth; where tireless striving stretches its arms towards perfection;",
-          evaluation: { verdict: "partial", score: 0.96, percent: 48, topProb: 0.58, uncertain: true, probabilities: { missed: 0.23, partial: 0.58, recalled: 0.19 } },
+          gradedBy: "105b-escalated", evaluation: { verdict: "partial", prismVerdict: "partial", score: 0.96, percent: 48, topProb: 0.58, uncertain: true, probabilities: { missed: 0.23, partial: 0.58, recalled: 0.19 } },
           nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
         },
         {
@@ -1038,6 +1165,7 @@ function buildSampleMirror(passage) {
     isSample: true,
     model: "sarvam-prism",
     latencyMs: 351,
+    escalatedCount: 1,
     usage: { input_tokens: 172, output_tokens: 0 },
     transcript: isHi
       ? "Mujhe pehla hissa yaad hai, lekin beech ka detail aur aakhri conclusion thoda fuzzy reh gaya."
@@ -1063,7 +1191,8 @@ function buildSampleMirror(passage) {
         id: "kp_2",
         point: isHi ? "बीच का सहायक तर्क या उदाहरण।" : "Supporting contrast or turning detail mid-passage.",
         evidence: pick(1),
-        evaluation: { verdict: "partial", score: 0.98, percent: 49, topProb: 0.59, uncertain: true, probabilities: { missed: 0.21, partial: 0.59, recalled: 0.20 } },
+        gradedBy: "105b-escalated",
+        evaluation: { verdict: "partial", prismVerdict: "partial", score: 0.98, percent: 49, topProb: 0.59, uncertain: true, probabilities: { missed: 0.21, partial: 0.59, recalled: 0.20 } },
         nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
       },
       {
@@ -1156,9 +1285,10 @@ function renderRecallCard() {
   $("countRecalled").textContent = String(s.recalledCount);
   $("countPartial").textContent = String(s.partialCount);
   $("countMissed").textContent = String(s.missedCount);
+  const escalated = Number(r.escalatedCount || 0);
   $("cardLatencyMeta").textContent = state.cardIsSample
-    ? `Sample preview shape | sarvam-prism calibrated (~${r.latencyMs} ms, 0 output tokens)`
-    : `sarvam-prism: ${r.latencyMs || 0} ms | ${r.usage?.input_tokens || 0} input tokens | 0 output tokens`;
+    ? `Sample preview shape | hybrid router: Prism first, ${escalated} unsure line re-checked by 105B`
+    : `hybrid router | sarvam-prism: ${r.prismLatencyMs ?? r.latencyMs ?? 0} ms${escalated ? ` + 105B re-grade: ${r.escalationLatencyMs || 0} ms` : ""} | ${escalated} of ${r.items.length} lines escalated (topProb < 0.65)`;
 
   stopCardAudio();
   renderRecallMirror(r.sentenceMap);
@@ -1196,7 +1326,14 @@ function renderRecallCard() {
     pill.className = `verdict-pill ${ev.verdict}`;
     pill.textContent = `${ev.verdict} (${ev.percent}%)`;
     pills.append(pill);
-    if (uncertain) {
+    if (item.gradedBy === "105b-escalated") {
+      const ePill = document.createElement("span");
+      ePill.className = "escalated-pill";
+      const before = ev.prismVerdict && ev.prismVerdict !== ev.verdict ? ` (${ev.prismVerdict} to ${ev.verdict})` : "";
+      ePill.textContent = `105B re-grade${before}`;
+      ePill.title = `Prism topProb ${topProb.toFixed(2)} was below 0.65, so sarvam-105b-conversations re-graded this line.`;
+      pills.append(ePill);
+    } else if (uncertain) {
       const uPill = document.createElement("span");
       uPill.className = "uncertain-pill";
       uPill.textContent = "Uncertain, check this line";
@@ -1433,6 +1570,7 @@ async function loadBootstrap() {
 
   populateLanguageSelects();
   renderSpineRail();
+  renderScriptRibbon();
   updateShelfStats();
   loadEvalSummary();
 
@@ -1456,10 +1594,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("themeToggleBtn").addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
   $("openShelfBtn").addEventListener("click", (e) => openOverlay("shelfDrawer", e.currentTarget));
   $("openStackBtn").addEventListener("click", (e) => openOverlay("stackDrawer", e.currentTarget));
+  $("scriptPreviewBtn")?.addEventListener("click", playScriptPreview);
   $("globalLangSelect").addEventListener("change", (e) => {
     const lang = e.target.value;
     state.sessionLang = lang;
     updateSpeakerBadge(lang);
+    renderScriptRibbon();
     if (state.act === "read" && state.analysisBase) translateAnalysisTo(lang);
     if (state.act === "mirror" && state.cardResultBase) {
       if ($("cardLangSelect")) $("cardLangSelect").value = lang;

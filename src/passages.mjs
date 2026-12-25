@@ -1,5 +1,5 @@
 /**
- * Built-in public-domain reading passages (3 English, 3 Hindi).
+ * Built-in public-domain Indian classics (English, Hindi, Tamil, Bengali).
  * Every work listed here is in the public domain in India and the United States.
  */
 export const PASSAGES = [
@@ -16,28 +16,28 @@ export const PASSAGES = [
       "Where the mind is without fear and the head is held high; where knowledge is free; where the world has not been broken up into fragments by narrow domestic walls; where words come out from the depth of truth; where tireless striving stretches its arms towards perfection; where the clear stream of reason has not lost its way into the dreary desert sand of dead habit; where the mind is led forward by thee into ever-widening thought and action: into that heaven of freedom, my Father, let my country awake."
   },
   {
-    id: "en-self-reliance",
-    title: "Self-Reliance (Excerpt)",
-    author: "Ralph Waldo Emerson",
-    year: "1841",
-    language: "en-IN",
-    category: "Essay",
-    source: "Essays: First Series, Boston: James Munroe and Company, 1841. Author died 1882; public domain.",
-    readMinutes: 2,
+    id: "ta-tirukkural-1",
+    title: "திருக்குறள்: கடவுள் வாழ்த்து",
+    author: "திருவள்ளுவர்",
+    year: "பண்டைக் காலம்",
+    language: "ta-IN",
+    category: "அறநூல்",
+    source: "Tirukkural, Chapter 1 (Kadavul Vazhthu), couplets 1 to 6, by Thiruvalluvar. Ancient classic; public domain. Text checked against Tamil Wikisource.",
+    readMinutes: 1,
     text:
-      "There is a time in every man's education when he arrives at the conviction that envy is ignorance; that imitation is suicide; that he must take himself for better for worse as his portion; that though the wide universe is full of good, no kernel of nourishing corn can come to him but through his toil bestowed on that plot of ground which is given to him to till. Trust thyself: every heart vibrates to that iron string. Accept the place the divine providence has found for you, the society of your contemporaries, the connection of events. A foolish consistency is the hobgoblin of little minds, adored by little statesmen and philosophers and divines."
+      "அகர முதல எழுத்தெல்லாம் ஆதி பகவன் முதற்றே உலகு. கற்றதனால் ஆய பயனென்கொல் வாலறிவன் நற்றாள் தொழாஅர் எனின். மலர்மிசை ஏகினான் மாணடி சேர்ந்தார் நிலமிசை நீடுவாழ் வார். வேண்டுதல் வேண்டாமை இலானடி சேர்ந்தார்க்கு யாண்டும் இடும்பை இல. இருள்சேர் இருவினையும் சேரா இறைவன் பொருள்சேர் புகழ்புரிந்தார் மாட்டு. பொறிவாயில் ஐந்தவித்தான் பொய்தீர் ஒழுக்க நெறிநின்றார் நீடுவாழ் வார்."
   },
   {
-    id: "en-meditations-4-3",
-    title: "Meditations, Book IV.3 (Excerpt)",
-    author: "Marcus Aurelius (trans. George Long)",
-    year: "1862",
-    language: "en-IN",
-    category: "Stoic Philosophy",
-    source: "The Thoughts of the Emperor M. Aurelius Antoninus, George Long translation, 1862. Public domain.",
-    readMinutes: 2,
+    id: "bn-chitto-jetha",
+    title: "চিত্ত যেথা ভয়শূন্য",
+    author: "রবীন্দ্রনাথ ঠাকুর",
+    year: "১৯০১",
+    language: "bn-IN",
+    category: "বাংলা কবিতা",
+    source: "Rabindranath Tagore, 'Prarthana' (Naivedya, 1901), the Bengali original of Gitanjali verse 35. Author died 1941; public domain. Text checked against Bengali Wikipedia.",
+    readMinutes: 1,
     text:
-      "Men seek retreats for themselves, houses in the country, seashores, and mountains; and thou too art wont to desire such things very much. But this is altogether a mark of the most common sort of men, for it is in thy power whenever thou shalt choose to retire into thyself. For nowhere either with more quiet or more freedom from trouble does a man retire than into his own soul, particularly when he has within him such thoughts that by looking into them he is immediately in perfect tranquillity. Constantly then give to thyself this retreat, and renew thyself."
+      "চিত্ত যেথা ভয়শূন্য, উচ্চ যেথা শির, জ্ঞান যেথা মুক্ত, যেথা গৃহের প্রাচীর আপন প্রাঙ্গণতলে দিবসশর্বরী বসুধারে রাখে নাই খণ্ড ক্ষুদ্র করি, যেথা বাক্য হৃদয়ের উৎসমুখ হতে উচ্ছ্বসিয়া উঠে, যেথা নির্বারিত স্রোতে দেশে দেশে দিশে দিশে কর্মধারা ধায় অজস্র সহস্রবিধ চরিতার্থতায়, যেথা তুচ্ছ আচারের মরুবালুরাশি বিচারের স্রোতঃপথ ফেলে নাই গ্রাসি, পৌরুষেরে করে নি শতধা, নিত্য যেথা তুমি সর্ব কর্ম চিন্তা আনন্দের নেতা, নিজ হস্তে নির্দয় আঘাত করি, পিতঃ; ভারতেরে সেই স্বর্গে করো জাগরিত॥"
   },
   {
     id: "hi-idgah",

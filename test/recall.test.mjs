@@ -124,3 +124,32 @@ test("cohensKappa and confusionMatrix compute expected metrics", () => {
   assert.equal(cm.recalled.partial, 1);
   assert.equal(cm.missed.missed, 2);
 });
+
+test("hybrid router escalates only uncertain Prism items and keeps confident ones", async () => {
+  const { applyHybridEscalation, isUncertainEvaluation } = await import("../src/recall.mjs");
+  const items = [
+    { id: "kp_1", point: "a", evaluation: { verdict: "recalled", score: 1.8, percent: 90, topProb: 0.91, uncertain: false, probabilities: { missed: 0.02, partial: 0.07, recalled: 0.91 } } },
+    { id: "kp_2", point: "b", evaluation: { verdict: "recalled", score: 1.1, percent: 55, topProb: 0.52, uncertain: true, probabilities: { missed: 0.1, partial: 0.38, recalled: 0.52 } } },
+    { id: "kp_3", point: "c", evaluation: { verdict: "partial", score: 1.0, percent: 50, topProb: 0.6, uncertain: true, probabilities: { missed: 0.2, partial: 0.6, recalled: 0.2 } } }
+  ];
+  assert.equal(isUncertainEvaluation(items[0].evaluation), false);
+  assert.equal(isUncertainEvaluation(items[1].evaluation), true);
+
+  // kp_1 is confident, so a stray 105B grade must be ignored. kp_3 is uncertain but got no valid grade.
+  const merged = applyHybridEscalation(items, {
+    kp_1: { verdict: "missed" },
+    kp_2: { verdict: "partial" },
+    kp_3: { verdict: "parse_error" }
+  });
+  assert.equal(merged.router, "hybrid");
+  assert.equal(merged.escalatedCount, 1);
+  assert.equal(merged.items[0].gradedBy, "prism");
+  assert.equal(merged.items[0].evaluation.verdict, "recalled");
+  assert.equal(merged.items[1].gradedBy, "105b-escalated");
+  assert.equal(merged.items[1].evaluation.prismVerdict, "recalled");
+  assert.equal(merged.items[1].evaluation.verdict, "partial");
+  assert.equal(merged.items[1].evaluation.score, 1);
+  assert.equal(merged.items[1].evaluation.topProb, 0.52);
+  assert.equal(merged.items[2].gradedBy, "prism");
+  assert.equal(merged.items[2].evaluation.verdict, "partial");
+});

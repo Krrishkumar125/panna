@@ -216,3 +216,123 @@ test("per-IP rate limit guard blocks runaway live API calls", async () => {
     assert.equal(r2.status, 429);
   }, { rateLimitPerMin: 1 });
 });
+
+test("recall score uses the hybrid router and escalates only topProb < 0.65 lines to 105B", async () => {
+  const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), "panna-hybrid-"));
+  const calls = { prism: 0, escalate: 0, escalatedIds: [] };
+  const sarvam = {
+    configured: true,
+    async scoreRecallHybrid({ keyPoints }) {
+      calls.prism++;
+      const items = keyPoints.map((kp, i) => ({
+        ...kp,
+        evaluation: i === 1
+          ? { verdict: "recalled", score: 1.1, percent: 55, topProb: 0.52, uncertain: true, probabilities: { missed: 0.08, partial: 0.4, recalled: 0.52 } }
+          : { verdict: "recalled", score: 1.9, percent: 95, topProb: 0.93, uncertain: false, probabilities: { missed: 0.02, partial: 0.05, recalled: 0.93 } }
+      }));
+      const uncertain = items.filter((it) => it.evaluation.topProb < 0.65);
+      if (uncertain.length) {
+        calls.escalate++;
+        calls.escalatedIds.push(...uncertain.map((it) => it.id));
+        for (const it of uncertain) {
+          it.gradedBy = "105b-escalated";
+          it.evaluation = { ...it.evaluation, prismVerdict: it.evaluation.verdict, verdict: "partial", score: 1, percent: 50 };
+        }
+      }
+      for (const it of items) if (!it.gradedBy) it.gradedBy = "prism";
+      return {
+        router: "hybrid",
+        model: "sarvam-prism",
+        escalationModel: uncertain.length ? "sarvam-105b-conversations" : null,
+        items,
+        escalatedCount: uncertain.length,
+        uncertainCount: uncertain.length,
+        latencyMs: 30,
+        prismLatencyMs: 18,
+        escalationLatencyMs: uncertain.length ? 12 : 0,
+        usage: { input_tokens: 90, output_tokens: 0 }
+      };
+    },
+    async generateSocraticFollowUp() {
+      return { model: "sarvam-105b-conversations", encouragement: "ok", followUpQuestion: "q", rereadTip: "t", latencyMs: 5 };
+    }
+  };
+  const server = createAppServer({
+    config: { maxUploadBytes: 8 * 1024 * 1024, maxTextChars: 12000, cacheDir: tmpCache, sarvamApiKey: "", rateLimitPerMin: 30, dailyLiveCallLimit: 300, dailyBudgetInr: 250 },
+    sarvam,
+    cache: new DiskCache(tmpCache)
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/recall/score`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "Where the mind is without fear. Where knowledge is free.",
+        transcript: "mind without fear, knowledge maybe",
+        language: "en-IN",
+        keyPoints: [
+          { id: "kp_1", point: "Fearless mind", evidence: "mind is without fear" },
+          { id: "kp_2", point: "Free knowledge", evidence: "knowledge is free" }
+        ]
+      })
+    });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.router, "hybrid");
+    assert.equal(body.escalatedCount, 1);
+    assert.equal(body.escalationThreshold, 0.65);
+    assert.deepEqual(calls.escalatedIds, ["kp_2"]);
+    assert.equal(body.items[0].gradedBy, "prism");
+    assert.equal(body.items[1].gradedBy, "105b-escalated");
+    assert.equal(body.items[1].evaluation.verdict, "partial");
+    assert.equal(body.items[1].evaluation.prismVerdict, "recalled");
+    assert.equal(body.summary.partialCount, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpCache, { recursive: true, force: true });
+  }
+});
+
+test("client hybrid router sends only uncertain lines to sarvam-105b-conversations", async () => {
+  const { SarvamClient } = await import("../src/sarvam.mjs");
+  const seen = [];
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body);
+    seen.push({ url, body });
+    if (String(url).includes("/v2/systemone")) {
+      return new Response(JSON.stringify({
+        answers: {
+          kp_1: { score: 1.9, probabilities: { "0": 0.02, "1": 0.05, "2": 0.93 } },
+          kp_2: { score: 1.2, probabilities: { "0": 0.08, "1": 0.4, "2": 0.52 } }
+        },
+        usage: { input_tokens: 80, output_tokens: 0 }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"grades":[{"id":"kp_2","verdict":"partial"}]}' } }],
+      usage: { prompt_tokens: 120, completion_tokens: 14 }
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const client = new SarvamClient({ apiKey: "test-key-not-real", fetchImpl, maxRetries: 0 });
+  const out = await client.scoreRecallHybrid({
+    text: "Passage text.",
+    transcript: "Reader text.",
+    keyPoints: [
+      { id: "kp_1", point: "First point", evidence: "" },
+      { id: "kp_2", point: "Second point", evidence: "" }
+    ]
+  });
+  assert.equal(out.router, "hybrid");
+  assert.equal(out.escalatedCount, 1);
+  assert.equal(out.items[0].gradedBy, "prism");
+  assert.equal(out.items[1].gradedBy, "105b-escalated");
+  assert.equal(out.items[1].evaluation.verdict, "partial");
+  const chatCalls = seen.filter((c) => String(c.url).includes("/v2/chat/completions"));
+  assert.equal(chatCalls.length, 1);
+  assert.equal(chatCalls[0].body.model, "sarvam-105b-conversations");
+  const userMsg = chatCalls[0].body.messages[1].content;
+  assert.ok(userMsg.includes("kp_2"));
+  assert.ok(!userMsg.includes("kp_1:"));
+});

@@ -389,3 +389,60 @@ export function confusionMatrix(goldLabels, predLabels, classes = ["missed", "pa
   }
   return matrix;
 }
+
+export const HYBRID_ROUTER = "hybrid";
+export const GRADED_BY_PRISM = "prism";
+export const GRADED_BY_ESCALATED = "105b-escalated";
+const VERDICTS = new Set(["missed", "partial", "recalled"]);
+
+/**
+ * System-1 gate: a Prism grade is escalated only when its raw topProb is below 0.65.
+ */
+export function isUncertainEvaluation(evaluation) {
+  const top = Number(evaluation?.topProb);
+  if (Number.isFinite(top)) return top < UNCERTAINTY_THRESHOLD;
+  return Boolean(evaluation?.uncertain);
+}
+
+export function verdictToScore(verdict) {
+  if (verdict === "recalled") return 2;
+  if (verdict === "partial") return 1;
+  return 0;
+}
+
+/**
+ * System-1 + System-2 merge.
+ * Every item keeps its Prism probabilities. Only uncertain items (topProb < 0.65)
+ * that received a valid 105B verdict are re-graded; everything else stays Prism.
+ * gradesById maps key point id -> { verdict }.
+ */
+export function applyHybridEscalation(items, gradesById = {}) {
+  let escalatedCount = 0;
+  const merged = (Array.isArray(items) ? items : []).map((item) => {
+    const grade = gradesById ? gradesById[item.id] : null;
+    const verdict = String(grade?.verdict || "").toLowerCase().trim();
+    if (isUncertainEvaluation(item.evaluation) && VERDICTS.has(verdict)) {
+      escalatedCount++;
+      const score = verdictToScore(verdict);
+      return {
+        ...item,
+        gradedBy: GRADED_BY_ESCALATED,
+        evaluation: {
+          ...item.evaluation,
+          prismVerdict: item.evaluation?.verdict,
+          verdict,
+          score,
+          percent: Math.round((score / 2) * 100)
+        }
+      };
+    }
+    return { ...item, gradedBy: GRADED_BY_PRISM };
+  });
+  return { router: HYBRID_ROUTER, items: merged, escalatedCount };
+}
+
+export function uncertainItemIds(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter((item) => isUncertainEvaluation(item.evaluation))
+    .map((item) => item.id);
+}

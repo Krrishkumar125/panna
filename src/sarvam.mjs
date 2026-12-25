@@ -1,5 +1,5 @@
 import { extractDocAiMarkdown } from "./zip.mjs";
-import { normalizePrismAnswer, extractKeyterms, chunkTextForTranslation } from "./recall.mjs";
+import { normalizePrismAnswer, extractKeyterms, chunkTextForTranslation, applyHybridEscalation, isUncertainEvaluation } from "./recall.mjs";
 
 export const SARVAM_MODELS = {
   chat: "sarvam-105b-conversations",
@@ -400,6 +400,106 @@ export class SarvamClient {
       model: SARVAM_MODELS.prism,
       items,
       usage: data.usage || null,
+      latencyMs: Date.now() - start
+    };
+  }
+
+  /**
+   * System-2 re-grade: sarvam-105b-conversations JSON verdicts for ONLY the key points passed in.
+   * Same rubric as Prism (missed / partial / recalled, meaning only, code-mixing ignored).
+   */
+  async gradeRecallWith105b({ text, transcript, keyPoints }) {
+    const start = Date.now();
+    const ids = keyPoints.map((kp) => kp.id);
+    const list = keyPoints.map((kp) => `${kp.id}: ${kp.point}`).join("\n");
+    const res = await this.request("/v2/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: SARVAM_MODELS.chat,
+        messages: [
+          {
+            role: "system",
+            content:
+              'You grade reading recall. For each key point, classify strictly as missed (not mentioned or opposite), partial (vague or incomplete), or recalled (core meaning captured accurately). Ignore grammar, accent, or Hinglish/regional code-mixing; judge meaning only. Return ONLY JSON: {"grades":[{"id":"kp_1","verdict":"missed|partial|recalled"}]} with one entry per key point id given.'
+          },
+          {
+            role: "user",
+            content: `Passage:\n${text}\n\nReader recall:\n${transcript}\n\nKey points to grade:\n${list}`
+          }
+        ],
+        max_tokens: 60 + 30 * keyPoints.length,
+        temperature: 0,
+        reasoning_effort: "low"
+      })
+    }, { timeoutMs: 30000 });
+
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content || "";
+    const grades = {};
+    let parseErrors = 0;
+    try {
+      const parsed = parseJsonObject(content);
+      const rows = Array.isArray(parsed.grades) ? parsed.grades : [];
+      for (const row of rows) {
+        const id = String(row?.id || "").trim();
+        const verdict = String(row?.verdict || "").toLowerCase().trim();
+        if (ids.includes(id) && ["missed", "partial", "recalled"].includes(verdict)) grades[id] = { verdict };
+      }
+      // Single key point fallback: {"verdict":"..."}
+      if (rows.length === 0 && ids.length === 1) {
+        const verdict = String(parsed.verdict || "").toLowerCase().trim();
+        if (["missed", "partial", "recalled"].includes(verdict)) grades[ids[0]] = { verdict };
+      }
+    } catch {
+      parseErrors = 1;
+    }
+    parseErrors += ids.filter((id) => !grades[id]).length;
+
+    return {
+      model: SARVAM_MODELS.chat,
+      grades,
+      parseErrors,
+      usage: data.usage || null,
+      latencyMs: Date.now() - start
+    };
+  }
+
+  /**
+   * System-1 + System-2 hybrid router.
+   * 1. sarvam-prism grades every key point in one batched call.
+   * 2. Only items with raw topProb < 0.65 are sent to sarvam-105b-conversations for a targeted re-grade.
+   * If the System-2 call fails, Prism grades are kept and escalationError is reported.
+   */
+  async scoreRecallHybrid({ text, transcript, keyPoints }) {
+    const start = Date.now();
+    const prism = await this.scoreRecall({ text, transcript, keyPoints });
+    const uncertainIds = new Set(prism.items.filter((it) => isUncertainEvaluation(it.evaluation)).map((it) => it.id));
+    const uncertainPoints = keyPoints.filter((kp) => uncertainIds.has(kp.id));
+
+    let escalation = null;
+    let escalationError = null;
+    if (uncertainPoints.length > 0) {
+      try {
+        escalation = await this.gradeRecallWith105b({ text, transcript, keyPoints: uncertainPoints });
+      } catch (err) {
+        escalationError = err?.code || `HTTP_${err?.status || 502}`;
+      }
+    }
+
+    const merged = applyHybridEscalation(prism.items, escalation?.grades || {});
+    return {
+      router: merged.router,
+      model: SARVAM_MODELS.prism,
+      escalationModel: escalation ? SARVAM_MODELS.chat : null,
+      items: merged.items,
+      escalatedCount: merged.escalatedCount,
+      uncertainCount: uncertainPoints.length,
+      escalationError,
+      usage: prism.usage,
+      escalationUsage: escalation?.usage || null,
+      prismLatencyMs: prism.latencyMs,
+      escalationLatencyMs: escalation?.latencyMs || 0,
       latencyMs: Date.now() - start
     };
   }

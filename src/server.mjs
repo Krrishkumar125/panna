@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "./config.mjs";
 import { DiskCache } from "./cache.mjs";
 import { PASSAGES, getPassageById, listPassageSummaries } from "./passages.mjs";
-import { summarizeRecall, verdictToQuality, scheduleNextReview, matchSentencesToKeyPoints } from "./recall.mjs";
+import { summarizeRecall, verdictToQuality, scheduleNextReview, matchSentencesToKeyPoints, applyHybridEscalation, UNCERTAINTY_THRESHOLD } from "./recall.mjs";
 import { SarvamClient, SarvamError, SARVAM_MODELS, SUPPORTED_LANGUAGES, HINGLISH_SPEAKER } from "./sarvam.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -357,8 +357,26 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
         }
 
         guard.check(ip);
-        const scored = await client.scoreRecall({ text, transcript, keyPoints });
-        guard.recordSpend(0.01);
+        // System-1 + System-2 hybrid: Prism grades all lines; only topProb < 0.65 lines go to 105B.
+        let scored;
+        if (typeof client.scoreRecallHybrid === "function") {
+          scored = await client.scoreRecallHybrid({ text, transcript, keyPoints });
+        } else {
+          const prismOnly = await client.scoreRecall({ text, transcript, keyPoints });
+          const merged = applyHybridEscalation(prismOnly.items, {});
+          scored = {
+            ...prismOnly,
+            router: merged.router,
+            items: merged.items,
+            escalatedCount: 0,
+            uncertainCount: prismOnly.items.filter((it) => it.evaluation?.uncertain).length,
+            escalationModel: null,
+            escalationError: null,
+            prismLatencyMs: prismOnly.latencyMs,
+            escalationLatencyMs: 0
+          };
+        }
+        guard.recordSpend(0.01 + (scored.escalatedCount > 0 ? 0.01 : 0));
         const summary = summarizeRecall(scored.items);
 
         // Attach spaced-repetition preview schedule per key point
@@ -389,9 +407,18 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
 
         sendJson(res, 200, {
           ok: true,
+          router: scored.router || "hybrid",
           model: scored.model,
+          escalationModel: scored.escalationModel || null,
+          escalatedCount: scored.escalatedCount || 0,
+          uncertainCount: scored.uncertainCount ?? summary.uncertainCount,
+          escalationThreshold: UNCERTAINTY_THRESHOLD,
+          escalationError: scored.escalationError || null,
           latencyMs: scored.latencyMs,
+          prismLatencyMs: scored.prismLatencyMs ?? scored.latencyMs,
+          escalationLatencyMs: scored.escalationLatencyMs || 0,
           usage: scored.usage,
+          escalationUsage: scored.escalationUsage || null,
           summary,
           items: itemsWithSchedule,
           sentenceMap,

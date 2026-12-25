@@ -40,7 +40,7 @@
           <span class="due-badge" id="dueBadge" hidden>0</span>
         </button>
 
-        <button class="pill-btn stack-trigger" id="openStackBtn" type="button" aria-haspopup="dialog" aria-controls="stackDrawer" aria-expanded="false" title="Sarvam AI stack and 24-item eval">
+        <button class="pill-btn stack-trigger" id="openStackBtn" type="button" aria-haspopup="dialog" aria-controls="stackDrawer" aria-expanded="false" title="Sarvam AI stack and 30-item eval">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>
           </svg>
@@ -227,6 +227,18 @@
         </article>
       </div>
 
+
+      <!-- 10-SCRIPT COMFORT LANGUAGE RIBBON -->
+      <nav class="script-ribbon" id="scriptRibbon" aria-label="Comfort language for feedback and voice">
+        <span class="script-ribbon-label">Speak back in</span>
+        <div class="script-ribbon-track" id="scriptRibbonTrack" role="group" aria-label="Ten Indian scripts"></div>
+        <button type="button" class="script-preview-btn" id="scriptPreviewBtn" aria-label="Hear a 3 second Bulbul v4 Flash preview in the selected language" title="Hear this voice (Bulbul v4 Flash)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+        </button>
+        <span class="script-ribbon-voice" id="scriptRibbonVoice">roopa_hi_narration</span>
+        <audio id="scriptPreviewAudio" hidden></audio>
+      </nav>
+
       <!-- ACT III: Recall Mirror Companion Panel (Score Ribbon, Missed Voice Bar, Socratic Marginalia, Prism Bars) -->
       <section class="mirror-deck" id="mirrorDeck" hidden aria-label="Recall Mirror analysis">
         <!-- Score Ribbon -->
@@ -319,6 +331,8 @@
               <button type="button" class="filter-chip active" data-filter="all" role="tab" aria-selected="true">All</button>
               <button type="button" class="filter-chip" data-filter="en-IN" role="tab" aria-selected="false">English</button>
               <button type="button" class="filter-chip" data-filter="hi-IN" role="tab" aria-selected="false">हिन्दी</button>
+              <button type="button" class="filter-chip" data-filter="bn-IN" role="tab" aria-selected="false">বাংলা</button>
+              <button type="button" class="filter-chip" data-filter="ta-IN" role="tab" aria-selected="false">தமிழ்</button>
             </div>
           </div>
 
@@ -403,7 +417,7 @@
 
     <div class="drawer-body">
       <div class="drawer-section">
-        <h3>24-item labelled recall eval (Prism vs 105B JSON)</h3>
+        <h3>30-item labelled recall eval (Prism vs 105B vs hybrid)</h3>
         <div id="evalSummaryWrap" class="eval-wrap">Loading measured benchmark results...</div>
       </div>
 

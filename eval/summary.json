@@ -1,6 +1,11 @@
 {
   "ranAt": "2026-12-25",
-  "n": 24,
+  "n": 30,
+  "labelCounts": {
+    "recalled": 10,
+    "partial": 10,
+    "missed": 10
+  },
   "languages": [
     "hinglish",
     "en-IN",
@@ -8,65 +13,128 @@
     "bn-IN",
     "ta-IN",
     "mr-IN",
-    "od-IN"
+    "od-IN",
+    "te-IN",
+    "kn-IN",
+    "ml-IN",
+    "gu-IN",
+    "pa-IN"
   ],
+  "escalationThreshold": 0.65,
   "prism": {
     "model": "sarvam-prism",
-    "n": 24,
-    "accuracy": 0.875,
-    "kappa": 0.8125,
+    "role": "System-1",
+    "n": 30,
+    "accuracy": 0.9,
+    "kappa": 0.85,
     "confusionMatrix": {
       "missed": {
-        "missed": 8,
+        "missed": 10,
         "partial": 0,
         "recalled": 0
       },
       "partial": {
         "missed": 1,
-        "partial": 5,
+        "partial": 7,
         "recalled": 2
       },
       "recalled": {
         "missed": 0,
         "partial": 0,
-        "recalled": 8
+        "recalled": 10
       }
     },
-    "medianMs": 351,
-    "p90Ms": 357,
+    "medianMs": 349,
+    "p90Ms": 358,
+    "escalationRate": 0,
+    "escalatedCount": 0,
     "uncertainCount": 2,
-    "meanTopProb": 0.8581,
+    "meanTopProb": 0.8762,
     "parseErrors": 0,
-    "inputTokens": 4205,
-    "estimatedCostInr": 0.01682
+    "inputTokens": 1047,
+    "estimatedCostInr": 0.021008
   },
   "chat105b": {
     "model": "sarvam-105b-conversations",
-    "n": 24,
-    "accuracy": 0.9583,
-    "kappa": 0.9375,
+    "role": "System-2",
+    "n": 30,
+    "accuracy": 0.9667,
+    "kappa": 0.95,
     "confusionMatrix": {
       "missed": {
-        "missed": 8,
+        "missed": 10,
         "partial": 0,
         "recalled": 0
       },
       "partial": {
         "missed": 0,
-        "partial": 7,
+        "partial": 9,
         "recalled": 1
       },
       "recalled": {
         "missed": 0,
         "partial": 0,
-        "recalled": 8
+        "recalled": 10
       }
     },
-    "medianMs": 406,
-    "p90Ms": 437,
+    "medianMs": 405,
+    "p90Ms": 1037,
+    "escalationRate": 1,
+    "escalatedCount": 30,
     "parseErrors": 0,
-    "inputTokens": 3439,
-    "outputTokens": 197,
-    "estimatedCostInr": 0.039315
-  }
+    "inputTokens": 853,
+    "outputTokens": 52,
+    "estimatedCostInr": 0.049145
+  },
+  "hybrid": {
+    "model": "sarvam-prism + sarvam-105b-conversations on topProb < 0.65",
+    "role": "System-1 + System-2",
+    "n": 30,
+    "accuracy": 0.9333,
+    "kappa": 0.9,
+    "confusionMatrix": {
+      "missed": {
+        "missed": 10,
+        "partial": 0,
+        "recalled": 0
+      },
+      "partial": {
+        "missed": 1,
+        "partial": 8,
+        "recalled": 1
+      },
+      "recalled": {
+        "missed": 0,
+        "partial": 0,
+        "recalled": 10
+      }
+    },
+    "medianMs": 351,
+    "p90Ms": 1004,
+    "latencyNote": "Per item: Prism latency, plus the 105B latency only when that item was escalated.",
+    "escalationRate": 0.0667,
+    "escalatedCount": 2,
+    "escalationInputTokens": 0,
+    "escalationOutputTokens": 0,
+    "estimatedCostInr": 0.024284
+  },
+  "costNote": "24 rows reused from the earlier 24-item run; their cost share uses that run's recorded totals (0.01682 prism, 0.039315 105B) split per item. Newly measured rows use recorded token usage.",
+  "escalatedItems": [
+    {
+      "id": "hi_02",
+      "lang": "hinglish",
+      "gold": "partial",
+      "prism": "recalled",
+      "prismTopProb": 0.5192,
+      "hybrid": "partial"
+    },
+    {
+      "id": "en_08",
+      "lang": "hinglish",
+      "gold": "partial",
+      "prism": "recalled",
+      "prismTopProb": 0.6146,
+      "hybrid": "recalled"
+    }
+  ]
 }
