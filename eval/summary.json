@@ -1,0 +1,72 @@
+{
+  "ranAt": "2026-12-25",
+  "n": 24,
+  "languages": [
+    "hinglish",
+    "en-IN",
+    "hi-IN",
+    "bn-IN",
+    "ta-IN",
+    "mr-IN",
+    "od-IN"
+  ],
+  "prism": {
+    "model": "sarvam-prism",
+    "n": 24,
+    "accuracy": 0.875,
+    "kappa": 0.8125,
+    "confusionMatrix": {
+      "missed": {
+        "missed": 8,
+        "partial": 0,
+        "recalled": 0
+      },
+      "partial": {
+        "missed": 1,
+        "partial": 5,
+        "recalled": 2
+      },
+      "recalled": {
+        "missed": 0,
+        "partial": 0,
+        "recalled": 8
+      }
+    },
+    "medianMs": 351,
+    "p90Ms": 357,
+    "uncertainCount": 2,
+    "meanTopProb": 0.8581,
+    "parseErrors": 0,
+    "inputTokens": 4205,
+    "estimatedCostInr": 0.01682
+  },
+  "chat105b": {
+    "model": "sarvam-105b-conversations",
+    "n": 24,
+    "accuracy": 0.9583,
+    "kappa": 0.9375,
+    "confusionMatrix": {
+      "missed": {
+        "missed": 8,
+        "partial": 0,
+        "recalled": 0
+      },
+      "partial": {
+        "missed": 0,
+        "partial": 7,
+        "recalled": 1
+      },
+      "recalled": {
+        "missed": 0,
+        "partial": 0,
+        "recalled": 8
+      }
+    },
+    "medianMs": 406,
+    "p90Ms": 437,
+    "parseErrors": 0,
+    "inputTokens": 3439,
+    "outputTokens": 197,
+    "estimatedCostInr": 0.039315
+  }
+}

@@ -1,5 +1,5 @@
 import { extractDocAiMarkdown } from "./zip.mjs";
-import { normalizePrismAnswer, extractKeyterms } from "./recall.mjs";
+import { normalizePrismAnswer, extractKeyterms, chunkTextForTranslation } from "./recall.mjs";
 
 export const SARVAM_MODELS = {
   chat: "sarvam-105b-conversations",
@@ -12,19 +12,106 @@ export const SARVAM_MODELS = {
   docAi: "sarvam-vision-v1"
 };
 
-export const DEFAULT_SPEAKERS = {
-  "hi-IN": "roopa_hi_narration",
-  "en-IN": "shubh_en_audiobook",
-  "bn-IN": "roopa_bn_conversational",
-  "ta-IN": "shubh_en_audiobook",
-  "te-IN": "shubh_en_audiobook",
-  "kn-IN": "shubh_en_audiobook",
-  "ml-IN": "shubh_en_audiobook",
-  "mr-IN": "roopa_hi_narration",
-  "gu-IN": "roopa_hi_narration",
-  "pa-IN": "roopa_hi_narration",
-  "od-IN": "roopa_hi_narration"
-};
+export const SUPPORTED_LANGUAGES = [
+  {
+    code: "en-IN",
+    name: "English (Indian)",
+    nativeName: "English",
+    scriptName: "Latin script",
+    speaker: "shubh_en_audiobook",
+    prompt: "In your own words, what are the main ideas from this passage?"
+  },
+  {
+    code: "hi-IN",
+    name: "Hindi",
+    nativeName: "हिन्दी",
+    scriptName: "Devanagari script",
+    speaker: "roopa_hi_narration",
+    prompt: "आपने अभी जो पढ़ा, उसे अपने शब्दों में बताइए।"
+  },
+  {
+    code: "bn-IN",
+    name: "Bengali",
+    nativeName: "বাংলা",
+    scriptName: "Bengali script",
+    speaker: "roopa_bn_conversational",
+    prompt: "আপনি এখন যা পড়লেন, তা নিজের ভাষায় বলুন।"
+  },
+  {
+    code: "ta-IN",
+    name: "Tamil",
+    nativeName: "தமிழ்",
+    scriptName: "Tamil script",
+    speaker: "gokul_ta_narration",
+    prompt: "நீங்கள் இப்போது படித்ததை உங்கள் சொந்த வார்த்தைகளில் கூறுங்கள்."
+  },
+  {
+    code: "te-IN",
+    name: "Telugu",
+    nativeName: "తెలుగు",
+    scriptName: "Telugu script",
+    speaker: "kavitha_te_narration",
+    prompt: "మీరు ఇప్పుడే చదివిన విషయాన్ని మీ స్వంత మాటల్లో చెప్పండి."
+  },
+  {
+    code: "kn-IN",
+    name: "Kannada",
+    nativeName: "ಕನ್ನಡ",
+    scriptName: "Kannada script",
+    speaker: "chaitra_kn_narration",
+    prompt: "ನೀವು ಈಗ ಓದಿದ್ದನ್ನು ನಿಮ್ಮ ಸ್ವಂತ ಮಾತುಗಳಲ್ಲಿ ಹೇಳಿ."
+  },
+  {
+    code: "ml-IN",
+    name: "Malayalam",
+    nativeName: "മലയാളം",
+    scriptName: "Malayalam script",
+    speaker: "anagha_ml_companion",
+    prompt: "നിങ്ങൾ ഇപ്പോൾ വായിച്ചത് സ്വന്തം വാക്കുകളിൽ പറയൂ."
+  },
+  {
+    code: "mr-IN",
+    name: "Marathi",
+    nativeName: "मराठी",
+    scriptName: "Devanagari script",
+    speaker: "mrunal_mr_narration",
+    prompt: "तुम्ही आत्ता जे वाचले ते तुमच्या स्वतःच्या शब्दांत सांगा."
+  },
+  {
+    code: "gu-IN",
+    name: "Gujarati",
+    nativeName: "ગુજરાતી",
+    scriptName: "Gujarati script",
+    speaker: "pooja_gu_conversational",
+    prompt: "તમે હમણાં જે વાંચ્યું તે તમારા પોતાના શબ્દોમાં કહો."
+  },
+  {
+    code: "pa-IN",
+    name: "Punjabi",
+    nativeName: "ਪੰਜਾਬੀ",
+    scriptName: "Gurmukhi script",
+    speaker: "harpreet_pa_narration",
+    prompt: "ਤੁਸੀਂ ਹੁਣੇ ਜੋ ਪੜ੍ਹਿਆ, ਉਸਨੂੰ ਆਪਣੇ ਸ਼ਬਦਾਂ ਵਿੱਚ ਦੱਸੋ।"
+  },
+  {
+    code: "od-IN",
+    name: "Odia",
+    nativeName: "ଓଡ଼ିଆ",
+    scriptName: "Odia script",
+    speaker: "debasish_or_narration",
+    prompt: "ଆପଣ ଏବେ ଯାହା ପଢ଼ିଲେ, ତାହା ନିଜ ଭାଷାରେ କୁହନ୍ତୁ।"
+  }
+];
+
+export const HINGLISH_SPEAKER = "shubh_enhi_companion";
+
+export const DEFAULT_SPEAKERS = Object.fromEntries(
+  SUPPORTED_LANGUAGES.map((l) => [l.code, l.speaker])
+);
+
+export function getLanguageInfo(code) {
+  return SUPPORTED_LANGUAGES.find((l) => l.code === code) || SUPPORTED_LANGUAGES[0];
+}
 
 function sanitizeMessage(msg, apiKey) {
   let out = String(msg || "Unknown Sarvam API error");
@@ -127,6 +214,7 @@ export class SarvamClient {
         return res;
       } catch (err) {
         lastError = err;
+        // Fail fast on 4xx (especially 402 insufficient_quota_error), retry only 429/5xx/network
         if (err instanceof SarvamError && err.status < 500 && err.status !== 429) {
           throw err;
         }
@@ -145,15 +233,15 @@ export class SarvamClient {
   }
 
   /**
-   * Sarvam 105B: extract 3 to 5 key points, summary, open recall prompt, and keyterms.
+   * Sarvam 105B (/v2/chat/completions): extract 3 to 5 key points, summary, open recall prompt, and keyterms.
    */
   async extractKeyPoints({ text, language = "en-IN", title = "" }) {
     const start = Date.now();
-    const isHindi = language.startsWith("hi");
-    const targetLangName = isHindi ? "Hindi (Devanagari script)" : "English";
+    const langInfo = getLanguageInfo(language);
+    const targetLangName = `${langInfo.name} (${langInfo.scriptName})`;
 
     const systemPrompt = [
-      "You are Yaad, a calm reading-recall coach.",
+      "You are Panna, a calm reading-recall coach.",
       "Read the passage carefully and extract 3 to 5 distinct, concrete key points a reader should remember.",
       "Every key point must include a verbatim supporting quote from the passage.",
       "Write one short open-ended recall prompt that asks the reader to explain the main ideas in their own words without giving the answer away.",
@@ -165,7 +253,7 @@ export class SarvamClient {
 
     const userPrompt = (title ? `Title: ${title}\n\n` : "") + `Passage:\n${text}`;
 
-    const res = await this.request("/v1/chat/completions", {
+    const res = await this.request("/v2/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -175,13 +263,19 @@ export class SarvamClient {
           { role: "user", content: userPrompt }
         ],
         max_tokens: 1800,
-        temperature: 0.2
+        temperature: 0.2,
+        reasoning_effort: "low"
       })
     }, { timeoutMs: 45000 });
 
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new SarvamError("Model returned empty content (check token budget)", { status: 502, endpoint: "/v1/chat/completions" });
+    if (!content) {
+      throw new SarvamError("Model returned empty content (check token budget)", {
+        status: 502,
+        endpoint: "/v2/chat/completions"
+      });
+    }
     const parsed = parseJsonObject(content);
 
     const rawPoints = Array.isArray(parsed.keyPoints) ? parsed.keyPoints.slice(0, 5) : [];
@@ -196,7 +290,7 @@ export class SarvamClient {
     if (keyPoints.length === 0) {
       throw new SarvamError("Sarvam 105B returned no key points", {
         status: 502,
-        endpoint: "/v1/chat/completions"
+        endpoint: "/v2/chat/completions"
       });
     }
 
@@ -205,8 +299,9 @@ export class SarvamClient {
 
     return {
       model: SARVAM_MODELS.chat,
+      language: langInfo.code,
       summary: String(parsed.summary || "").trim(),
-      recallPrompt: String(parsed.recallPrompt || (isHindi ? "आपने अभी जो पढ़ा, उसे अपने शब्दों में बताइए।" : "In your own words, what are the main ideas from this passage?")).trim(),
+      recallPrompt: String(parsed.recallPrompt || langInfo.prompt).trim(),
       keyPoints,
       keyterms,
       usage: data.usage || null,
@@ -215,15 +310,15 @@ export class SarvamClient {
   }
 
   /**
-   * Sarvam 105B: generate a short Socratic follow-up question targeting missed or partial points.
+   * Sarvam 105B (/v2/chat/completions): short Socratic follow-up question targeting missed or partial points.
    */
   async generateSocraticFollowUp({ text, transcript, missedPoints, language = "en-IN" }) {
     const start = Date.now();
-    const isHindi = language.startsWith("hi");
-    const targetLangName = isHindi ? "Hindi (Devanagari script)" : "English";
+    const langInfo = getLanguageInfo(language);
+    const targetLangName = `${langInfo.name} (${langInfo.scriptName})`;
 
     const list = missedPoints.map((p, i) => `${i + 1}. ${p.point} (${p.evaluation?.verdict || "missed"})`).join("\n");
-    const res = await this.request("/v1/chat/completions", {
+    const res = await this.request("/v2/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -232,7 +327,7 @@ export class SarvamClient {
           {
             role: "system",
             content:
-              `You are Yaad, a warm Socratic reading coach. Given the passage, what the reader remembered, and the missed or partial points, write ONE brief encouraging feedback sentence plus ONE focused follow-up question that nudges the reader to recall the gap without quoting the answer word for word. Return ONLY valid JSON: {"encouragement":"...","followUpQuestion":"...","rereadTip":"..."}. Respond in ${targetLangName}.`
+              `You are Panna, a warm Socratic reading coach. Given the passage, what the reader remembered, and the missed or partial points, write ONE brief encouraging feedback sentence plus ONE focused follow-up question that nudges the reader to recall the gap without quoting the answer word for word. Return ONLY valid JSON: {"encouragement":"...","followUpQuestion":"...","rereadTip":"..."}. Respond in ${targetLangName}.`
           },
           {
             role: "user",
@@ -240,13 +335,19 @@ export class SarvamClient {
           }
         ],
         max_tokens: 900,
-        temperature: 0.3
+        temperature: 0.3,
+        reasoning_effort: "low"
       })
     }, { timeoutMs: 35000 });
 
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new SarvamError("Model returned empty content (check token budget)", { status: 502, endpoint: "/v1/chat/completions" });
+    if (!content) {
+      throw new SarvamError("Model returned empty content (check token budget)", {
+        status: 502,
+        endpoint: "/v2/chat/completions"
+      });
+    }
     const parsed = parseJsonObject(content);
     return {
       model: SARVAM_MODELS.chat,
@@ -267,7 +368,7 @@ export class SarvamClient {
     for (const kp of keyPoints) {
       questions[kp.id] = {
         type: "score",
-        instructions: `Evaluate how accurately the reader recalled this key point from the passage: "${kp.point}". Ignore grammar, accent, or Hinglish phrasing; judge meaning only.`,
+        instructions: `Evaluate how accurately the reader recalled this key point from the passage: "${kp.point}". Ignore grammar, accent, or Hinglish/regional code-mixing; judge meaning only.`,
         criteria: [
           "missed: the reader did not mention this idea or stated the opposite",
           "partial: the reader mentioned part of the idea or was vague",
@@ -305,6 +406,7 @@ export class SarvamClient {
 
   /**
    * Bulbul v4 Flash TTS: returns base64 WAV audio.
+   * Uses dedicated regional speaker IDs for all 11 supported languages (Odia tag is _or_, code is od-IN).
    */
   async synthesizeSpeech({ text, language = "en-IN", speaker = "" }) {
     const start = Date.now();
@@ -386,49 +488,70 @@ export class SarvamClient {
   }
 
   /**
-   * Mayura v1 Translate: switches session text across Indian languages and English.
+   * Mayura v1 Translate: chunks text to <= 950 chars per request (hard API limit is 1,000 chars).
    */
-  async translateText({ text, sourceLanguage = "en-IN", targetLanguage = "hi-IN" }) {
+  async translateText({ text, sourceLanguage = "en-IN", targetLanguage = "hi-IN", maxTotalChars = 3000 }) {
     const start = Date.now();
-    const input = String(text || "").trim().slice(0, 1900);
-    if (!input) return { model: SARVAM_MODELS.translate, translatedText: "", latencyMs: 0 };
+    const raw = String(text || "").trim().slice(0, maxTotalChars);
+    if (!raw) {
+      return {
+        model: SARVAM_MODELS.translate,
+        translatedText: "",
+        sourceLanguage,
+        targetLanguage,
+        chunks: 0,
+        latencyMs: 0
+      };
+    }
     if (sourceLanguage === targetLanguage) {
       return {
         model: SARVAM_MODELS.translate,
-        translatedText: input,
+        translatedText: raw,
         sourceLanguage,
         targetLanguage,
+        chunks: 0,
         latencyMs: 0
       };
     }
 
-    const res = await this.request("/translate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        input,
-        source_language_code: sourceLanguage,
-        target_language_code: targetLanguage,
-        model: SARVAM_MODELS.translate
-      })
-    }, { timeoutMs: 20000 });
+    const chunks = chunkTextForTranslation(raw, 950);
+    const translatedParts = [];
+    let lastRequestId = null;
+    let detectedSource = sourceLanguage;
 
-    const data = await res.json();
+    for (const chunk of chunks) {
+      const res = await this.request("/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          input: chunk,
+          source_language_code: sourceLanguage,
+          target_language_code: targetLanguage,
+          model: SARVAM_MODELS.translate
+        })
+      }, { timeoutMs: 20000 });
+
+      const data = await res.json();
+      translatedParts.push(String(data.translated_text || "").trim());
+      lastRequestId = data.request_id || lastRequestId;
+      detectedSource = data.source_language_code || detectedSource;
+    }
+
     return {
       model: SARVAM_MODELS.translate,
-      translatedText: String(data.translated_text || "").trim(),
-      sourceLanguage: data.source_language_code || sourceLanguage,
+      translatedText: translatedParts.filter(Boolean).join(" ").trim(),
+      sourceLanguage: detectedSource,
       targetLanguage,
-      requestId: data.request_id || null,
+      chunks: chunks.length,
+      requestId: lastRequestId,
       latencyMs: Date.now() - start
     };
   }
 
   /**
-   * Document AI Parse (sarvam-vision-v1): upload PDF or image, poll job status, download & unzip markdown.
+   * Document AI Parse step 1: submit PDF or image job and return job_id immediately (serverless-safe).
    */
-  async parseDocument({ buffer, filename = "page.pdf", mimeType = "application/pdf", language = "en-IN", pollIntervalMs = 2500, maxPolls = 18 }) {
-    const start = Date.now();
+  async submitDocumentJob({ buffer, filename = "page.pdf", mimeType = "application/pdf", language = "en-IN" }) {
     if (!buffer || buffer.length === 0) {
       throw new SarvamError("Document file is empty", { status: 400, endpoint: "/doc-ai/v1/job/parse" });
     }
@@ -452,25 +575,46 @@ export class SarvamClient {
       });
     }
 
-    const terminal = new Set(["completed", "partially_completed", "failed", "rejected"]);
-    let statusBody = submitted;
-    for (let i = 0; i < maxPolls; i++) {
-      await new Promise((r) => setTimeout(r, pollIntervalMs));
-      const stRes = await this.request(`/doc-ai/v1/job/${jobId}/status`, {
-        method: "GET"
-      }, { timeoutMs: 15000 });
-      statusBody = await stRes.json();
-      if (terminal.has(statusBody.status)) break;
+    return {
+      model: SARVAM_MODELS.docAi,
+      jobId,
+      status: submitted.status || "pending"
+    };
+  }
+
+  /**
+   * Document AI Parse step 2: poll status once and download extracted Markdown if completed.
+   */
+  async getDocumentJobStatus(jobId) {
+    const cleanId = String(jobId || "").trim();
+    if (!cleanId || !/^[a-zA-Z0-9_-]{4,120}$/.test(cleanId)) {
+      throw new SarvamError("Invalid Document AI job ID", { status: 400, code: "INVALID_JOB_ID" });
     }
 
-    if (statusBody.status !== "completed" && statusBody.status !== "partially_completed") {
-      throw new SarvamError(`Document AI job ${jobId} ended with status: ${statusBody.status}`, {
+    const stRes = await this.request(`/doc-ai/v1/job/${cleanId}/status`, {
+      method: "GET"
+    }, { timeoutMs: 15000 });
+    const statusBody = await stRes.json();
+    const status = statusBody.status || "unknown";
+    const terminal = new Set(["completed", "partially_completed", "failed", "rejected"]);
+
+    if (!terminal.has(status)) {
+      return {
+        model: SARVAM_MODELS.docAi,
+        jobId: cleanId,
+        status,
+        done: false
+      };
+    }
+
+    if (status !== "completed" && status !== "partially_completed") {
+      throw new SarvamError(`Document AI job ${cleanId} ended with status: ${status}`, {
         status: 502,
-        endpoint: `/doc-ai/v1/job/${jobId}/status`
+        endpoint: `/doc-ai/v1/job/${cleanId}/status`
       });
     }
 
-    const dlRes = await this.request(`/doc-ai/v1/job/${jobId}/download-url`, {
+    const dlRes = await this.request(`/doc-ai/v1/job/${cleanId}/download-url`, {
       method: "GET"
     }, { timeoutMs: 15000 });
     const dlBody = await dlRes.json();
@@ -478,7 +622,7 @@ export class SarvamClient {
     if (!signedUrl) {
       throw new SarvamError("Document AI did not return a download URL", {
         status: 502,
-        endpoint: `/doc-ai/v1/job/${jobId}/download-url`
+        endpoint: `/doc-ai/v1/job/${cleanId}/download-url`
       });
     }
 
@@ -494,11 +638,38 @@ export class SarvamClient {
 
     return {
       model: SARVAM_MODELS.docAi,
-      jobId,
-      status: statusBody.status,
+      jobId: cleanId,
+      status,
+      done: true,
       markdown: extracted.markdown,
       files: extracted.files,
-      pagesProcessed: statusBody.usage?.pages_processed ?? null,
+      pagesProcessed: statusBody.usage?.pages_processed ?? null
+    };
+  }
+
+  /**
+   * Document AI Parse convenience wrapper (polls every >= 5s by default per Sarvam docs).
+   */
+  async parseDocument({ buffer, filename = "page.pdf", mimeType = "application/pdf", language = "en-IN", pollIntervalMs = 5000, maxPolls = 12 }) {
+    const start = Date.now();
+    const submitted = await this.submitDocumentJob({ buffer, filename, mimeType, language });
+    let lastStatus = { jobId: submitted.jobId, status: submitted.status, done: false };
+
+    for (let i = 0; i < maxPolls; i++) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      lastStatus = await this.getDocumentJobStatus(submitted.jobId);
+      if (lastStatus.done) break;
+    }
+
+    if (!lastStatus.done) {
+      throw new SarvamError(`Document AI job ${submitted.jobId} timed out with status: ${lastStatus.status}`, {
+        status: 504,
+        endpoint: `/doc-ai/v1/job/${submitted.jobId}/status`
+      });
+    }
+
+    return {
+      ...lastStatus,
       latencyMs: Date.now() - start
     };
   }

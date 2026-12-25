@@ -3,26 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Yaad - Spoken Recall Coach for Readers</title>
+  <title>Panna - Spoken Recall Coach for Readers</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <button class="brand" id="navHomeBtn" type="button" aria-label="Go to Yaad home">
-        <span class="brand-mark" aria-hidden="true">य</span>
+      <button class="brand" id="navHomeBtn" type="button" aria-label="Go to Panna home">
+        <span class="brand-mark" aria-hidden="true">प</span>
         <span class="brand-text">
-          <strong>Yaad</strong>
-          <small>Read. Speak. Remember.</small>
+          <strong>Panna</strong>
+          <small>Read a page. Speak it back. See what stuck.</small>
         </span>
       </button>
-      <nav class="nav-tabs" aria-label="Primary navigation">
-        <button class="nav-tab active" data-view="home" type="button">Library</button>
-        <button class="nav-tab" data-view="deck" type="button">
-          Review Deck <span class="badge" id="dueBadge" hidden>0</span>
-        </button>
-        <button class="nav-tab" data-view="stack" type="button">How it works</button>
-      </nav>
+      <div class="nav-group">
+        <nav class="nav-tabs" aria-label="Primary navigation">
+          <button class="nav-tab active" data-view="home" type="button">Shelf &amp; Library</button>
+          <button class="nav-tab" data-view="deck" type="button">
+            Recheck Queue <span class="badge" id="dueBadge" hidden>0</span>
+          </button>
+          <button class="nav-tab" data-view="stack" type="button">Stack &amp; Eval</button>
+        </nav>
+        <button class="theme-toggle" id="themeToggleBtn" type="button" aria-label="Toggle dark mode">Night</button>
+      </div>
     </div>
   </header>
 
@@ -31,25 +34,63 @@
 
     <!-- Step Progress Bar (shown inside session) -->
     <div id="stepBar" class="step-bar" hidden>
-      <div class="step-item" data-step="read"><span class="step-num">1</span> Read &amp; Listen</div>
-      <div class="step-item" data-step="recall"><span class="step-num">2</span> Spoken Recall</div>
-      <div class="step-item" data-step="card"><span class="step-num">3</span> Recall Card</div>
+      <div class="step-item" data-step="read"><span class="step-num">1</span> Read Page</div>
+      <div class="step-item" data-step="recall"><span class="step-num">2</span> Blind Recall</div>
+      <div class="step-item" data-step="card"><span class="step-num">3</span> Recall Mirror</div>
     </div>
 
     <!-- VIEW: HOME / LIBRARY -->
     <section id="view-home" class="view active">
-      <div class="hero">
-        <p class="eyebrow">Track 1: Read More Books</p>
-        <h1>Read a page, say what you remember, and hear exactly what you missed.</h1>
-        <p class="hero-sub">
-          Pick a public-domain passage, paste any chapter, or upload a photo of a book page.
-          Explain it out loud in English, Hindi, or Hinglish. Yaad checks every key point with calibrated probabilities.
-        </p>
-        <div class="hero-pills">
-          <span class="pill">No login required</span>
-          <span class="pill">English, Hindi &amp; Hinglish</span>
-          <span class="pill">6 Sarvam AI models</span>
-          <span class="pill">Local-only progress</span>
+      <div class="hero-split">
+        <div class="hero-copy">
+          <div class="eyebrow-row">
+            <span class="pixel-chip">Track 1: Read More Books</span>
+            <span class="pixel-chip saffron">10 Indian Languages + EN</span>
+            <span class="pixel-chip marigold">6 Sarvam APIs</span>
+          </div>
+          <h1>Read a page in any script. Explain it back in your own tongue. See what stuck.</h1>
+          <p class="hero-sub">
+            Open a public-domain classic, paste a chapter, or photograph a printed page. Close it and speak naturally in English, Hindi, Hinglish, or 9 more Indian languages. Panna lights up the exact lines you remembered, fuzzy spots, and what you missed.
+          </p>
+          <div class="hero-cta-row">
+            <button type="button" class="btn btn-primary btn-lg" id="heroStartBtn">Start a 60-second recall</button>
+            <button type="button" class="btn btn-secondary" id="heroSampleShelfBtn">Load 3-day sample shelf</button>
+          </div>
+        </div>
+
+        <aside class="mirror-preview" aria-label="Recall Mirror preview">
+          <div class="mirror-preview-head">
+            <span class="mirror-preview-title">Recall Mirror preview</span>
+            <span class="pixel-chip">Prism probabilities</span>
+          </div>
+          <p class="mirror-page">
+            <span class="hl-line hl-recalled">Hamid thought the clay toys would break and the sweets lasted only a moment.</span>
+            <span class="hl-line hl-partial">He remembered his grandmother Amina at the fair.</span>
+            <span class="hl-line hl-missed">So he bought an iron chimta so her fingers would not burn on the tawa.</span>
+          </p>
+          <div class="mirror-legend">
+            <span><span class="dot recalled"></span>Recalled</span>
+            <span><span class="dot partial"></span>Partial</span>
+            <span><span class="dot missed"></span>Missed</span>
+          </div>
+          <div class="mini-prob-row">
+            <span><strong>Hear only what I missed (10s)</strong> in Hindi, Tamil, Odia &amp; more</span>
+            <span class="pixel-chip saffron">Bulbul v4</span>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Shelf & Streak Strip -->
+      <div class="shelf-strip">
+        <div class="shelf-metrics">
+          <div class="shelf-metric"><strong id="homeStreak">0</strong><span>day streak</span></div>
+          <div class="shelf-metric"><strong id="homePages">0</strong><span>pages read</span></div>
+          <div class="shelf-metric"><strong id="homeDue">0</strong><span>due (1d/3d/7d)</span></div>
+          <span id="sampleShelfBadge" class="tag tag-warn" hidden>Sample 3-day shelf active</span>
+        </div>
+        <div class="shelf-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="openDeckQuickBtn">Open recheck queue</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="resetSampleShelfBtn" hidden>Reset sample data</button>
         </div>
       </div>
 
@@ -81,10 +122,7 @@
             </label>
             <label class="field">
               <span>Passage language</span>
-              <select id="pasteLang">
-                <option value="en-IN">English (en-IN)</option>
-                <option value="hi-IN">Hindi (hi-IN)</option>
-              </select>
+              <select id="pasteLang"></select>
             </label>
           </div>
           <label class="field">
@@ -104,17 +142,15 @@
           <div class="upload-box" id="dropZone">
             <input type="file" id="docFileInput" accept=".pdf,image/png,image/jpeg,image/webp" hidden />
             <p class="upload-title">Upload a book page photo or PDF</p>
-            <p class="upload-sub">Parsed using Sarvam Document AI (<code>sarvam-vision-v1</code>). Supports printed pages and Hindi/English scans up to 8 MB.</p>
+            <p class="upload-sub">Parsed via Sarvam Document AI (<code>sarvam-vision-v1</code>) with serverless-safe 5-second polling. Supports printed and scanned pages in 22 Indian languages up to 8 MB.</p>
             <div class="form-row-inline">
               <label class="field-inline">
                 <span>Language:</span>
-                <select id="docLang">
-                  <option value="en-IN">English</option>
-                  <option value="hi-IN">Hindi</option>
-                </select>
+                <select id="docLang"></select>
               </label>
               <button type="button" class="btn btn-primary" id="chooseDocBtn">Choose File</button>
             </div>
+            <div class="retention-note">Note: Sarvam Document AI retains uploaded files on its servers for 8 days. Upload public or non-sensitive book pages only.</div>
             <p id="docStatus" class="hint"></p>
           </div>
           <div id="docPreviewWrap" class="doc-preview" hidden>
@@ -138,9 +174,9 @@
           <h2 id="readTitle">Passage Title</h2>
           <p class="author-line" id="readAuthor"></p>
         </div>
-        <div class="lang-toggle" title="Switch session language with Mayura v1">
-          <button type="button" class="lang-btn active" data-session-lang="en-IN">EN</button>
-          <button type="button" class="lang-btn" data-session-lang="hi-IN">हिन्दी</button>
+        <div class="lang-controls">
+          <label class="sr-only" for="sessionLangSelect">Session language</label>
+          <select id="sessionLangSelect" class="lang-select" title="Switch summary & prompt language via Mayura v1"></select>
         </div>
       </div>
 
@@ -152,10 +188,10 @@
       <div class="panel" id="analyzePanel">
         <div class="analyze-head">
           <div>
-            <h3>Prepare your recall check</h3>
-            <p class="hint">Sarvam 105B extracts the key points you should remember and writes one open prompt. Key points stay hidden until after you speak so recall stays genuine.</p>
+            <h3>Prepare your blind recall check</h3>
+            <p class="hint">Sarvam 105B extracts 3 to 5 key points with verbatim quotes and writes one open prompt. Key points stay strictly hidden until after you speak.</p>
           </div>
-          <button type="button" class="btn btn-primary" id="prepareBtn">Extract Key Points</button>
+          <button type="button" class="btn btn-indigo" id="prepareBtn">Extract Key Points</button>
         </div>
 
         <div id="analysisReady" hidden>
@@ -178,32 +214,36 @@
           </div>
 
           <div class="meta-strip">
-            <span id="keyPointCountBadge">0 key points hidden for recall</span>
+            <span id="keyPointCountBadge">0 key points hidden until after you speak</span>
             <span id="analyzeLatencyBadge"></span>
           </div>
 
           <div id="keytermsRow" class="keyterms-row" hidden>
-            <span class="hint">Keyterms sent to Saaras v4:</span>
+            <span class="hint">Keyterms biased for Saaras v4:</span>
             <div id="keytermsList" class="chip-list"></div>
           </div>
 
           <div class="panel-actions">
             <button type="button" class="btn btn-ghost" id="backToHomeBtn">Pick another page</button>
-            <button type="button" class="btn btn-primary btn-lg" id="goToRecallBtn">Ready to Explain Out Loud</button>
+            <button type="button" class="btn btn-primary btn-lg" id="goToRecallBtn">Close the page &amp; speak</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- VIEW: SPOKEN RECALL -->
+    <!-- VIEW: SPOKEN RECALL (BLIND) -->
     <section id="view-recall" class="view" hidden>
       <div class="session-header">
         <div>
-          <span class="tag">Step 2: Recall without peeking</span>
+          <span class="tag">Step 2: Blind Recall</span>
           <h2 id="recallTitle">Explain what you remember</h2>
           <p class="prompt-inline" id="recallPromptBanner"></p>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="backToReadBtn">Back to page</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="backToReadBtn">Peek at page</button>
+      </div>
+
+      <div class="blind-banner">
+        Page text and key points are hidden while you speak so recall stays genuine.
       </div>
 
       <div class="panel recall-studio">
@@ -214,12 +254,12 @@
           </button>
           <div class="recorder-meta">
             <span id="recordTimer" class="timer">00:00 / 00:30</span>
-            <span id="recordHint" class="hint">Speak in English, Hindi, or Hinglish. Audio stays under 30 seconds for fast Saaras v4 transcription.</span>
+            <span id="recordHint" class="hint">Speak naturally in English, Hindi, Hinglish, or your regional language (30s max for fast Saaras v4 transcription).</span>
           </div>
-          <canvas id="waveformCanvas" class="waveform" width="520" height="72" aria-label="Microphone volume meter"></canvas>
+          <canvas id="waveformCanvas" class="waveform" width="520" height="70" aria-label="Microphone volume meter"></canvas>
         </div>
 
-        <div class="divider"><span>Transcript (editable, or type directly if you have no microphone)</span></div>
+        <div class="divider"><span>Transcript (editable, or try a sample answer if you have no mic)</span></div>
 
         <label class="field">
           <span class="sr-only">Recall transcript</span>
@@ -228,30 +268,30 @@
         <p id="sttMeta" class="hint"></p>
 
         <div class="panel-actions">
-          <button type="button" class="btn btn-ghost" id="fillSampleBtn">Try sample partial answer</button>
+          <button type="button" class="btn btn-secondary" id="fillSampleBtn">Try a Hinglish answer</button>
           <button type="button" class="btn btn-primary btn-lg" id="scoreBtn">Check My Recall (Prism)</button>
         </div>
       </div>
     </section>
 
-    <!-- VIEW: RECALL CARD -->
+    <!-- VIEW: RECALL MIRROR CARD -->
     <section id="view-card" class="view" hidden>
       <div class="session-header">
         <div>
-          <span class="tag" id="cardGradeTag">Recall Card</span>
-          <h2 id="cardTitle">Your Recall Scorecard</h2>
+          <span class="tag" id="cardGradeTag">Recall Mirror</span>
+          <h2 id="cardTitle">Your Recall Mirror</h2>
           <p class="author-line" id="cardSubtitle"></p>
         </div>
-        <div class="lang-toggle" title="Translate recall card with Mayura v1">
-          <button type="button" class="lang-btn active" data-card-lang="en-IN">EN</button>
-          <button type="button" class="lang-btn" data-card-lang="hi-IN">हिन्दी</button>
+        <div class="lang-controls">
+          <label class="sr-only" for="cardLangSelect">Card language</label>
+          <select id="cardLangSelect" class="lang-select" title="Translate feedback & audio via Mayura v1 + Bulbul v4"></select>
         </div>
       </div>
 
       <div class="score-hero panel">
         <div class="score-circle" id="scoreCircle">
           <span id="scorePercent">0%</span>
-          <small>Recall</small>
+          <small>Expected</small>
         </div>
         <div class="score-details">
           <div class="score-counts">
@@ -261,24 +301,39 @@
           </div>
           <p class="hint" id="cardLatencyMeta"></p>
           <div class="score-actions">
-            <button type="button" class="btn btn-primary btn-sm" id="playFeedbackBtn">Hear Missed Points (Bulbul)</button>
+            <button type="button" class="btn btn-primary btn-sm" id="playFeedbackBtn">Hear only what I missed (10s)</button>
+            <button type="button" class="btn btn-indigo btn-sm" id="saveShelfBtn">Saved to Shelf</button>
             <button type="button" class="btn btn-secondary btn-sm" id="retryRecallBtn">Try Recall Again</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="newPassageBtn">Another Passage</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="newPassageBtn">Another Page</button>
           </div>
           <div class="audio-wrap" id="cardAudioWrap" hidden>
             <audio id="cardAudioPlayer" controls></audio>
+            <span class="hint" id="cardAudioMeta"></span>
           </div>
         </div>
       </div>
 
+      <div class="panel recall-mirror-panel">
+        <div class="section-bar" style="margin-top:0">
+          <h3>Recall Mirror: your highlighted page</h3>
+          <div class="mirror-legend" style="margin:0">
+            <span><span class="dot recalled"></span>Recalled</span>
+            <span><span class="dot partial"></span>Partial</span>
+            <span><span class="dot missed"></span>Missed</span>
+          </div>
+        </div>
+        <p id="recallMirrorBody" class="recall-mirror-body"></p>
+        <p class="hint">Click any highlighted line to jump to its matching Sarvam Prism probability bar below.</p>
+      </div>
+
       <div id="followUpPanel" class="panel socratic-panel" hidden>
-        <span class="tag tag-soft">Socratic Follow-up (Sarvam 105B)</span>
+        <span class="tag">Socratic Follow-up (Sarvam 105B)</span>
         <p id="followUpEncouragement" class="socratic-enc"></p>
         <p id="followUpQuestion" class="socratic-q"></p>
         <p id="followUpTip" class="hint"></p>
       </div>
 
-      <h3 class="section-heading">Point-by-point verdicts (Sarvam Prism probabilities)</h3>
+      <h3 class="section-heading">Key points &amp; calibrated Sarvam Prism probabilities</h3>
       <div id="keypointsResultList" class="kp-list"></div>
 
       <div class="panel transcript-recap">
@@ -287,17 +342,31 @@
       </div>
     </section>
 
-    <!-- VIEW: REVIEW DECK -->
+    <!-- VIEW: REVIEW DECK & SHELF -->
     <section id="view-deck" class="view" hidden>
       <div class="hero-compact">
-        <h2>Your Review Deck &amp; Progress</h2>
-        <p class="hero-sub">Stored only in this browser (<code>localStorage</code>). No account, no server-side personal data.</p>
+        <div>
+          <h2>Reading Shelf &amp; Recheck Queue</h2>
+          <p class="hero-sub" style="margin:0">Stored only in this browser (<code>localStorage</code>). Intervals move 1d -> 3d -> 7d+ on recall.</p>
+        </div>
+        <div class="shelf-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="deckSampleBtn">Load 3-day sample shelf</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearHistoryBtn">Clear local data</button>
+        </div>
+      </div>
+
+      <div id="deckSampleNotice" class="retention-note" style="margin-bottom:14px" hidden>
+        Showing an example 3-day sample shelf so judges can inspect 1d / 3d / 7d spaced rechecks without creating an account. Clear anytime.
       </div>
 
       <div class="stats-grid">
         <div class="stat-card">
+          <span class="stat-num" id="statStreak">0</span>
+          <span class="stat-label">Day streak</span>
+        </div>
+        <div class="stat-card">
           <span class="stat-num" id="statSessions">0</span>
-          <span class="stat-label">Sessions completed</span>
+          <span class="stat-label">Pages read</span>
         </div>
         <div class="stat-card">
           <span class="stat-num" id="statAvgScore">0%</span>
@@ -307,15 +376,10 @@
           <span class="stat-num" id="statDueCards">0</span>
           <span class="stat-label">Cards due now</span>
         </div>
-        <div class="stat-card">
-          <span class="stat-num" id="statTotalCards">0</span>
-          <span class="stat-label">Spaced recall cards</span>
-        </div>
       </div>
 
       <div class="section-bar">
-        <h3>Spaced repetition cards</h3>
-        <button type="button" class="btn btn-ghost btn-sm" id="clearHistoryBtn">Clear local data</button>
+        <h3>1d / 3d / 7d spaced recheck queue</h3>
       </div>
       <div id="deckList" class="deck-list"></div>
 
@@ -323,44 +387,51 @@
       <div id="historyList" class="history-list"></div>
     </section>
 
-    <!-- VIEW: HOW IT WORKS / SARVAM STACK -->
+    <!-- VIEW: STACK & EVAL -->
     <section id="view-stack" class="view" hidden>
       <div class="hero-compact">
-        <h2>Six Sarvam AI products, each with one visible job</h2>
-        <p class="hero-sub">Every API call runs server-side so no API key ever reaches the browser. Built-in passages are disk-cached for instant replies.</p>
+        <div>
+          <h2>Six Sarvam AI Products &amp; Honest Eval</h2>
+          <p class="hero-sub" style="margin:0">Every Sarvam API call does real work in the reading-recall loop. Zero filler calls.</p>
+        </div>
       </div>
 
       <div class="stack-grid">
         <div class="stack-card">
           <span class="tag">1. Document AI</span>
           <h3><code>sarvam-vision-v1</code></h3>
-          <p>Turns a book photo or PDF scan into structured Markdown via async Parse jobs (<code>/doc-ai/v1/job/parse</code>).</p>
+          <p>Turns photographed book pages and PDFs into reading-order Markdown via async 5s+ client polling.</p>
         </div>
         <div class="stack-card">
           <span class="tag">2. Sarvam 105B</span>
-          <h3><code>sarvam-105b</code></h3>
-          <p>Extracts 3 to 5 key points with verbatim evidence quotes, writes the open recall prompt, and asks a Socratic follow-up on gaps.</p>
+          <h3><code>sarvam-105b-conversations</code></h3>
+          <p>Extracts 3 to 5 key points with verbatim quotes and asks a targeted Socratic follow-up on <code>/v2/chat/completions</code>.</p>
         </div>
         <div class="stack-card">
           <span class="tag">3. Bulbul v4 Flash</span>
           <h3><code>bulbul:v4-flash</code></h3>
-          <p>Reads the summary, recall prompt, and missed-point feedback aloud in warm Hindi and English narration voices.</p>
+          <p>Speaks summaries, prompts, and 10-second missed-point clips using dedicated voices for all 10 Indian languages plus English and Hinglish.</p>
         </div>
         <div class="stack-card">
           <span class="tag">4. Saaras v4</span>
           <h3><code>saaras:v4</code></h3>
-          <p>Transcribes spoken recall in <code>codemix</code> mode with passage-specific <code>keyterms</code> so names and Hindi-English terms stay accurate.</p>
+          <p>Transcribes code-mixed spoken recall with passage-specific <code>keyterms</code> across all 9 Indic scripts and Latin.</p>
         </div>
         <div class="stack-card">
           <span class="tag">5. Sarvam Prism</span>
           <h3><code>sarvam-prism</code></h3>
-          <p>Scores every key point as missed, partial, or recalled via typed <code>score</code> questions with calibrated probabilities (<code>/v2/systemone</code>).</p>
+          <p>Single-call calibrated System-1 grader returning 3-level probability bars, raw <code>topProb</code>, and Rs 0 output tokens.</p>
         </div>
         <div class="stack-card">
           <span class="tag">6. Mayura v1</span>
           <h3><code>mayura:v1</code></h3>
-          <p>Translates summaries, recall prompts, and feedback cards between English and Hindi so you can read in one language and recall in another.</p>
+          <p>Translates key points, prompts, and feedback across 11 languages, chunked safely under the 1,000-char limit.</p>
         </div>
+      </div>
+
+      <div class="panel">
+        <h3>24-item labelled recall eval (Prism vs 105B JSON)</h3>
+        <div id="evalSummaryWrap" class="hint">Loading measured benchmark results...</div>
       </div>
 
       <div class="panel">
@@ -371,7 +442,7 @@
   </main>
 
   <footer class="footer">
-    <p>Yaad - Spoken recall coach for readers. Public-domain passages only; progress stays in your browser.</p>
+    <p>Panna - Read a page in any script. Speak it back in your own tongue. Public-domain passages only; progress stays in your browser.</p>
   </footer>
 
   <script type="module" src="/app.js"></script>

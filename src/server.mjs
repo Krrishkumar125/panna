@@ -5,11 +5,12 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "./config.mjs";
 import { DiskCache } from "./cache.mjs";
 import { PASSAGES, getPassageById, listPassageSummaries } from "./passages.mjs";
-import { summarizeRecall, verdictToQuality, scheduleNextReview } from "./recall.mjs";
-import { SarvamClient, SarvamError, SARVAM_MODELS } from "./sarvam.mjs";
+import { summarizeRecall, verdictToQuality, scheduleNextReview, matchSentencesToKeyPoints } from "./recall.mjs";
+import { SarvamClient, SarvamError, SARVAM_MODELS, SUPPORTED_LANGUAGES, HINGLISH_SPEAKER } from "./sarvam.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
+const EVAL_SUMMARY_PATH = path.resolve(__dirname, "../eval/summary.json");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -83,6 +84,71 @@ function decodeBase64Payload(b64, maxBytes, label = "File") {
   return buf;
 }
 
+function getClientIp(req, trustProxy) {
+  if (trustProxy) {
+    const fwd = req.headers["x-forwarded-for"];
+    if (typeof fwd === "string" && fwd.trim()) {
+      return fwd.split(",")[0].trim();
+    }
+  }
+  return req.socket?.remoteAddress || "unknown";
+}
+
+function createGuard(config) {
+  const hitsByIp = new Map();
+  let dayKey = new Date().toISOString().slice(0, 10);
+  let dailyLiveCalls = 0;
+  let dailyEstimatedInr = 0;
+
+  const rollover = () => {
+    const nowDay = new Date().toISOString().slice(0, 10);
+    if (nowDay !== dayKey) {
+      dayKey = nowDay;
+      dailyLiveCalls = 0;
+      dailyEstimatedInr = 0;
+      hitsByIp.clear();
+    }
+  };
+
+  return {
+    check(ip) {
+      rollover();
+      const now = Date.now();
+      const windowStart = now - 60_000;
+      const list = (hitsByIp.get(ip) || []).filter((t) => t > windowStart);
+      if (list.length >= config.rateLimitPerMin) {
+        throw new SarvamError("Too many live requests from this connection. Please wait a minute and try again.", {
+          status: 429,
+          code: "RATE_LIMITED"
+        });
+      }
+      if (dailyLiveCalls >= config.dailyLiveCallLimit || dailyEstimatedInr >= config.dailyBudgetInr) {
+        throw new SarvamError("Daily demo credit guard reached. Cached samples remain available.", {
+          status: 503,
+          code: "DAILY_BUDGET_GUARD"
+        });
+      }
+      list.push(now);
+      hitsByIp.set(ip, list);
+    },
+    recordSpend(estimatedInr = 0) {
+      rollover();
+      dailyLiveCalls += 1;
+      dailyEstimatedInr = Number((dailyEstimatedInr + estimatedInr).toFixed(4));
+    },
+    snapshot() {
+      rollover();
+      return {
+        day: dayKey,
+        liveCalls: dailyLiveCalls,
+        liveCallLimit: config.dailyLiveCallLimit,
+        estimatedInr: dailyEstimatedInr,
+        dailyBudgetInr: config.dailyBudgetInr
+      };
+    }
+  };
+}
+
 function serveStatic(reqPath, res) {
   const cleanPath = reqPath === "/" ? "/index.html" : reqPath.split("?")[0];
   const resolved = path.resolve(PUBLIC_DIR, "." + path.posix.normalize(cleanPath));
@@ -123,23 +189,48 @@ function serveStatic(reqPath, res) {
 export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
   const client = sarvam || new SarvamClient({ apiKey: config.sarvamApiKey, baseUrl: config.sarvamBaseUrl });
   const diskCache = cache || new DiskCache(config.cacheDir);
+  const guard = createGuard(config);
 
   const server = http.createServer(async (req, res) => {
     const method = req.method || "GET";
     const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
     const pathname = parsedUrl.pathname;
+    const ip = getClientIp(req, config.trustProxy);
 
     try {
-      // Health check
+      // Health check (aggregate counters only, no PII)
       if (method === "GET" && pathname === "/health") {
         sendJson(res, 200, {
           ok: true,
-          app: "yaad",
-          version: "1.0.0",
+          app: "panna",
+          version: "1.1.0",
           sarvamConfigured: client.configured,
           passages: PASSAGES.length,
-          models: SARVAM_MODELS
+          languages: SUPPORTED_LANGUAGES.length,
+          models: SARVAM_MODELS,
+          budgetGuard: guard.snapshot()
         });
+        return;
+      }
+
+      // Supported languages metadata (10 Indian + English + Hinglish voice)
+      if (method === "GET" && pathname === "/api/languages") {
+        sendJson(res, 200, {
+          ok: true,
+          languages: SUPPORTED_LANGUAGES,
+          hinglishSpeaker: HINGLISH_SPEAKER
+        });
+        return;
+      }
+
+      // Eval summary if committed in eval/summary.json
+      if (method === "GET" && pathname === "/api/eval") {
+        if (!fs.existsSync(EVAL_SUMMARY_PATH)) {
+          sendJson(res, 404, { ok: false, error: "Eval summary not generated yet" });
+          return;
+        }
+        const summary = JSON.parse(fs.readFileSync(EVAL_SUMMARY_PATH, "utf8"));
+        sendJson(res, 200, { ok: true, eval: summary });
         return;
       }
 
@@ -179,20 +270,22 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           });
         }
 
-        const cacheKey = { v: 1, text, language, title };
+        const cacheKey = { v: 2, text, language, title };
         const cached = diskCache.get("analyze", cacheKey);
         if (cached) {
           sendJson(res, 200, { ok: true, cached: true, ...cached });
           return;
         }
 
+        guard.check(ip);
         const result = await client.extractKeyPoints({ text, language, title });
+        guard.recordSpend(0.03);
         diskCache.set("analyze", cacheKey, result);
         sendJson(res, 200, { ok: true, cached: false, ...result });
         return;
       }
 
-      // Step 2: Speak summary, prompt, or feedback via Bulbul v4 Flash (cached)
+      // Step 2: Speak summary, prompt, or missed-point feedback via Bulbul v4 Flash (cached)
       if (method === "POST" && pathname === "/api/tts") {
         const body = await readJsonBody(req, 64 * 1024);
         const text = String(body.text || "").trim();
@@ -202,14 +295,17 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           throw new SarvamError("Text is required for speech synthesis", { status: 400, code: "EMPTY_TEXT" });
         }
 
-        const cacheKey = { v: 1, model: SARVAM_MODELS.tts, text: text.slice(0, 1400), language, speaker };
+        const clipped = text.slice(0, 1400);
+        const cacheKey = { v: 2, model: SARVAM_MODELS.tts, text: clipped, language, speaker };
         const cached = diskCache.get("tts", cacheKey);
         if (cached) {
           sendJson(res, 200, { ok: true, cached: true, ...cached });
           return;
         }
 
-        const result = await client.synthesizeSpeech({ text, language, speaker });
+        guard.check(ip);
+        const result = await client.synthesizeSpeech({ text: clipped, language, speaker });
+        guard.recordSpend((clipped.length / 1000) * 2.0);
         diskCache.set("tts", cacheKey, result);
         sendJson(res, 200, { ok: true, cached: false, ...result });
         return;
@@ -224,6 +320,7 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
         const keyterms = Array.isArray(body.keyterms) ? body.keyterms : [];
         const languageCode = String(body.languageCode || "unknown");
 
+        guard.check(ip);
         const result = await client.transcribeAudio({
           buffer,
           filename,
@@ -232,11 +329,12 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           mode: "codemix",
           languageCode
         });
+        guard.recordSpend(0.25);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
 
-      // Step 4: Score recall point-by-point via Sarvam Prism + optional Socratic follow-up via 105B
+      // Step 4: Score recall via Sarvam Prism + Recall Mirror sentence map + optional Socratic follow-up
       if (method === "POST" && pathname === "/api/recall/score") {
         const body = await readJsonBody(req, 512 * 1024);
         const text = String(body.text || "").trim();
@@ -258,7 +356,9 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           });
         }
 
+        guard.check(ip);
         const scored = await client.scoreRecall({ text, transcript, keyPoints });
+        guard.recordSpend(0.01);
         const summary = summarizeRecall(scored.items);
 
         // Attach spaced-repetition preview schedule per key point
@@ -267,6 +367,9 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           const schedule = scheduleNextReview(item.prevSchedule || {}, quality);
           return { ...item, nextReview: schedule };
         });
+
+        // Build Recall Mirror sentence highlights against source passage
+        const sentenceMap = matchSentencesToKeyPoints(text, itemsWithSchedule);
 
         let followUp = null;
         const weakPoints = itemsWithSchedule.filter((item) => item.evaluation.verdict !== "recalled");
@@ -278,8 +381,8 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
               missedPoints: weakPoints,
               language
             });
+            guard.recordSpend(0.02);
           } catch {
-            // Keep Prism scorecard even if optional Socratic follow-up fails
             followUp = null;
           }
         }
@@ -291,35 +394,69 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           usage: scored.usage,
           summary,
           items: itemsWithSchedule,
+          sentenceMap,
           followUp
         });
         return;
       }
 
-      // Step 5: Translate session text via Mayura v1
+      // Step 5: Translate key points/prompts/feedback via Mayura v1 (chunked <= 950 chars per call, cached)
       if (method === "POST" && pathname === "/api/translate") {
-        const body = await readJsonBody(req, 512 * 1024);
-        const sourceLanguage = String(body.sourceLanguage || "en-IN").trim();
-        const targetLanguage = String(body.targetLanguage || "hi-IN").trim();
+        const body = await readJsonBody(req, 256 * 1024);
+        const sourceLanguage = String(body.sourceLanguage || "en-IN");
+        const targetLanguage = String(body.targetLanguage || "hi-IN");
 
         if (Array.isArray(body.items)) {
-          const items = body.items.slice(0, 12).map((t) => String(t || "").trim());
-          const start = Date.now();
-          const translated = await Promise.all(
-            items.map((t) =>
-              t
-                ? client.translateText({ text: t, sourceLanguage, targetLanguage }).then((r) => r.translatedText)
-                : Promise.resolve("")
-            )
-          );
-          sendJson(res, 200, {
-            ok: true,
-            model: SARVAM_MODELS.translate,
+          const items = body.items.slice(0, 10).map((t) => String(t || "").trim());
+          const joined = items.join("\n|||\n");
+          const cacheKey = { v: 2, sourceLanguage, targetLanguage, joined };
+          const cached = diskCache.get("translate", cacheKey);
+          if (cached) {
+            sendJson(res, 200, { ok: true, cached: true, ...cached });
+            return;
+          }
+
+          if (joined.replace(/\n\|\|\|\n/g, "").trim() === "") {
+            sendJson(res, 200, {
+              ok: true,
+              model: SARVAM_MODELS.translate,
+              translated: items.map(() => ""),
+              chunks: 0,
+              latencyMs: 0
+            });
+            return;
+          }
+
+          guard.check(ip);
+          const result = await client.translateText({
+            text: joined,
+            sourceLanguage,
+            targetLanguage
+          });
+          guard.recordSpend((joined.length / 1000) * 2.0);
+          let translated = result.translatedText.split(/\s*\|\|\|\s*/);
+          // If separator altered by translation model, translate individually so items align cleanly
+          if (translated.length !== items.length) {
+            translated = [];
+            for (const item of items) {
+              if (!item) {
+                translated.push("");
+              } else {
+                const one = await client.translateText({ text: item, sourceLanguage, targetLanguage });
+                translated.push(one.translatedText);
+              }
+            }
+          }
+          const payload = {
+            model: result.model,
             sourceLanguage,
             targetLanguage,
-            translated,
-            latencyMs: Date.now() - start
-          });
+            chunks: result.chunks,
+            latencyMs: result.latencyMs,
+            translated
+          };
+          diskCache.set("translate", cacheKey, payload);
+          sendJson(res, 200, { ok: true, cached: false, ...payload });
           return;
         }
 
@@ -327,12 +464,44 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
         if (!text) {
           throw new SarvamError("Text or items array is required", { status: 400, code: "EMPTY_TEXT" });
         }
+        const cacheKey = { v: 2, sourceLanguage, targetLanguage, text };
+        const cached = diskCache.get("translate", cacheKey);
+        if (cached) {
+          sendJson(res, 200, { ok: true, cached: true, ...cached });
+          return;
+        }
+        guard.check(ip);
         const result = await client.translateText({ text, sourceLanguage, targetLanguage });
+        guard.recordSpend((text.length / 1000) * 2.0);
+        diskCache.set("translate", cacheKey, result);
+        sendJson(res, 200, { ok: true, cached: false, ...result });
+        return;
+      }
+
+      // Step 6a: Split serverless-safe Document AI submit
+      if (method === "POST" && pathname === "/api/doc/submit") {
+        const body = await readJsonBody(req, Math.ceil(config.maxUploadBytes * 1.45));
+        const buffer = decodeBase64Payload(body.fileBase64, config.maxUploadBytes, "Document");
+        const filename = String(body.filename || "page.pdf").replace(/[^a-zA-Z0-9._-]/g, "_");
+        const mimeType = String(body.mimeType || "application/pdf");
+        const language = String(body.language || "en-IN");
+
+        guard.check(ip);
+        const result = await client.submitDocumentJob({ buffer, filename, mimeType, language });
+        guard.recordSpend(0.5);
+        sendJson(res, 202, { ok: true, ...result });
+        return;
+      }
+
+      // Step 6b: Split serverless-safe Document AI status poll
+      if (method === "GET" && pathname.startsWith("/api/doc/status/")) {
+        const jobId = decodeURIComponent(pathname.slice("/api/doc/status/".length));
+        const result = await client.getDocumentJobStatus(jobId);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
 
-      // Step 6: Parse uploaded book photo or PDF via Document AI (sarvam-vision-v1)
+      // Step 6c: Combined convenience endpoint (polls >= 5s)
       if (method === "POST" && pathname === "/api/document/parse") {
         const body = await readJsonBody(req, Math.ceil(config.maxUploadBytes * 1.45));
         const buffer = decodeBase64Payload(body.fileBase64, config.maxUploadBytes, "Document");
@@ -340,12 +509,15 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
         const mimeType = String(body.mimeType || "application/pdf");
         const language = String(body.language || "en-IN");
 
+        guard.check(ip);
         const result = await client.parseDocument({
           buffer,
           filename,
           mimeType,
-          language
+          language,
+          pollIntervalMs: 5000
         });
+        guard.recordSpend(0.5);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
@@ -376,6 +548,6 @@ if (isMain) {
   const server = createAppServer({ config });
   server.listen(config.port, config.host, () => {
     const mode = config.sarvamApiKey ? "live Sarvam API" : "no API key set";
-    console.log(`Yaad listening on http://${config.host}:${config.port} (${mode})`);
+    console.log(`Panna listening on http://${config.host}:${config.port} (${mode})`);
   });
 }

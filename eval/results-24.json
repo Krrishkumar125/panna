@@ -1,0 +1,364 @@
+{
+  "summary": {
+    "ranAt": "2026-12-25",
+    "n": 24,
+    "languages": [
+      "hinglish",
+      "en-IN",
+      "hi-IN",
+      "bn-IN",
+      "ta-IN",
+      "mr-IN",
+      "od-IN"
+    ],
+    "prism": {
+      "model": "sarvam-prism",
+      "n": 24,
+      "accuracy": 0.875,
+      "kappa": 0.8125,
+      "confusionMatrix": {
+        "missed": {
+          "missed": 8,
+          "partial": 0,
+          "recalled": 0
+        },
+        "partial": {
+          "missed": 1,
+          "partial": 5,
+          "recalled": 2
+        },
+        "recalled": {
+          "missed": 0,
+          "partial": 0,
+          "recalled": 8
+        }
+      },
+      "medianMs": 351,
+      "p90Ms": 357,
+      "uncertainCount": 2,
+      "meanTopProb": 0.8581,
+      "parseErrors": 0,
+      "inputTokens": 4205,
+      "estimatedCostInr": 0.01682
+    },
+    "chat105b": {
+      "model": "sarvam-105b-conversations",
+      "n": 24,
+      "accuracy": 0.9583,
+      "kappa": 0.9375,
+      "confusionMatrix": {
+        "missed": {
+          "missed": 8,
+          "partial": 0,
+          "recalled": 0
+        },
+        "partial": {
+          "missed": 0,
+          "partial": 7,
+          "recalled": 1
+        },
+        "recalled": {
+          "missed": 0,
+          "partial": 0,
+          "recalled": 8
+        }
+      },
+      "medianMs": 406,
+      "p90Ms": 437,
+      "parseErrors": 0,
+      "inputTokens": 3439,
+      "outputTokens": 197,
+      "estimatedCostInr": 0.039315
+    }
+  },
+  "rows": [
+    {
+      "id": "hi_01",
+      "lang": "hinglish",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.8791,
+      "prismUncertain": false,
+      "prismMs": 1026,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 1063
+    },
+    {
+      "id": "hi_02",
+      "lang": "hinglish",
+      "gold": "partial",
+      "prism": "recalled",
+      "prismTopProb": 0.5192,
+      "prismUncertain": true,
+      "prismMs": 356,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 1070
+    },
+    {
+      "id": "hi_03",
+      "lang": "en-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9649,
+      "prismUncertain": false,
+      "prismMs": 358,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 408
+    },
+    {
+      "id": "en_04",
+      "lang": "en-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.8898,
+      "prismUncertain": false,
+      "prismMs": 351,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 404
+    },
+    {
+      "id": "en_05",
+      "lang": "en-IN",
+      "gold": "partial",
+      "prism": "partial",
+      "prismTopProb": 0.8678,
+      "prismUncertain": false,
+      "prismMs": 353,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 403
+    },
+    {
+      "id": "en_06",
+      "lang": "en-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9653,
+      "prismUncertain": false,
+      "prismMs": 356,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 406
+    },
+    {
+      "id": "en_07",
+      "lang": "en-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.8912,
+      "prismUncertain": false,
+      "prismMs": 355,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 389
+    },
+    {
+      "id": "en_08",
+      "lang": "hinglish",
+      "gold": "partial",
+      "prism": "recalled",
+      "prismTopProb": 0.6146,
+      "prismUncertain": true,
+      "prismMs": 348,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 401
+    },
+    {
+      "id": "en_09",
+      "lang": "en-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9666,
+      "prismUncertain": false,
+      "prismMs": 349,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 437
+    },
+    {
+      "id": "hi_10",
+      "lang": "hinglish",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.9145,
+      "prismUncertain": false,
+      "prismMs": 357,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 404
+    },
+    {
+      "id": "hi_11",
+      "lang": "en-IN",
+      "gold": "partial",
+      "prism": "partial",
+      "prismTopProb": 0.7112,
+      "prismUncertain": false,
+      "prismMs": 351,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 407
+    },
+    {
+      "id": "hi_12",
+      "lang": "en-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9687,
+      "prismUncertain": false,
+      "prismMs": 356,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 414
+    },
+    {
+      "id": "hi_13",
+      "lang": "hi-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.7816,
+      "prismUncertain": false,
+      "prismMs": 344,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 398
+    },
+    {
+      "id": "hi_14",
+      "lang": "hi-IN",
+      "gold": "partial",
+      "prism": "missed",
+      "prismTopProb": 0.818,
+      "prismUncertain": false,
+      "prismMs": 357,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 409
+    },
+    {
+      "id": "hi_15",
+      "lang": "hinglish",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9577,
+      "prismUncertain": false,
+      "prismMs": 354,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 407
+    },
+    {
+      "id": "en_16",
+      "lang": "en-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.6952,
+      "prismUncertain": false,
+      "prismMs": 345,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 406
+    },
+    {
+      "id": "en_17",
+      "lang": "en-IN",
+      "gold": "partial",
+      "prism": "partial",
+      "prismTopProb": 0.6557,
+      "prismUncertain": false,
+      "prismMs": 352,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 405
+    },
+    {
+      "id": "en_18",
+      "lang": "en-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9557,
+      "prismUncertain": false,
+      "prismMs": 347,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 425
+    },
+    {
+      "id": "bn_19",
+      "lang": "bn-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.9498,
+      "prismUncertain": false,
+      "prismMs": 344,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 405
+    },
+    {
+      "id": "bn_20",
+      "lang": "bn-IN",
+      "gold": "partial",
+      "prism": "partial",
+      "prismTopProb": 0.9565,
+      "prismUncertain": false,
+      "prismMs": 349,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 399
+    },
+    {
+      "id": "ta_21",
+      "lang": "ta-IN",
+      "gold": "recalled",
+      "prism": "recalled",
+      "prismTopProb": 0.8821,
+      "prismUncertain": false,
+      "prismMs": 342,
+      "chat105b": "recalled",
+      "chatParseError": false,
+      "chatMs": 389
+    },
+    {
+      "id": "ta_22",
+      "lang": "ta-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9572,
+      "prismUncertain": false,
+      "prismMs": 343,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 398
+    },
+    {
+      "id": "mr_23",
+      "lang": "mr-IN",
+      "gold": "partial",
+      "prism": "partial",
+      "prismTopProb": 0.8659,
+      "prismUncertain": false,
+      "prismMs": 345,
+      "chat105b": "partial",
+      "chatParseError": false,
+      "chatMs": 392
+    },
+    {
+      "id": "od_24",
+      "lang": "od-IN",
+      "gold": "missed",
+      "prism": "missed",
+      "prismTopProb": 0.9653,
+      "prismUncertain": false,
+      "prismMs": 344,
+      "chat105b": "missed",
+      "chatParseError": false,
+      "chatMs": 410
+    }
+  ]
+}

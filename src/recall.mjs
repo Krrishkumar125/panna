@@ -1,14 +1,36 @@
 /**
- * Pure domain helpers for Yaad recall scoring, keyterms, spaced repetition, and evaluation metrics.
+ * Pure domain helpers for Panna recall scoring, keyterms, sentence highlighting,
+ * translation chunking, spaced repetition, and evaluation metrics.
  */
+
+export const UNCERTAINTY_THRESHOLD = 0.65;
 
 const STOP_WORDS = new Set([
   "the", "and", "for", "that", "this", "with", "from", "have", "has", "was", "were",
   "are", "but", "not", "you", "your", "their", "they", "them", "when", "where", "what",
   "which", "into", "unto", "also", "then", "than", "more", "most", "some", "such", "only",
-  "over", "such", "there", "here", "does", "will", "shall", "must", "many", "much", "very",
+  "over", "there", "here", "does", "will", "shall", "must", "many", "much", "very",
   "itself", "himself", "herself", "though", "being", "about", "every", "each", "own"
 ]);
+
+// Latin capitalized words/phrases plus Indic Unicode blocks:
+// Devanagari (hi/mr), Bengali (bn), Gurmukhi (pa), Gujarati (gu),
+// Odia (od), Tamil (ta), Telugu (te), Kannada (kn), Malayalam (ml).
+const KEYTERM_REGEX = new RegExp(
+  [
+    "[A-Z][a-zA-Z-]{2,}(?:\\s+[A-Z][a-zA-Z-]{2,})?",
+    "[\\u0900-\\u0963\\u0966-\\u097F]{4,}",
+    "[\\u0980-\\u09FF]{4,}",
+    "[\\u0A00-\\u0A7F]{4,}",
+    "[\\u0A80-\\u0AFF]{4,}",
+    "[\\u0B00-\\u0B7F]{4,}",
+    "[\\u0B80-\\u0BFF]{4,}",
+    "[\\u0C00-\\u0C7F]{4,}",
+    "[\\u0C80-\\u0CFF]{4,}",
+    "[\\u0D00-\\u0D7F]{4,}"
+  ].join("|"),
+  "g"
+);
 
 /**
  * Extract up to 24 clean keyterms for Saaras v4 keyterm prompting.
@@ -19,7 +41,9 @@ export function extractKeyterms(text, extraTerms = []) {
   const terms = [];
 
   const pushTerm = (raw) => {
-    const clean = String(raw || "").trim().replace(/[.,;:!?()"'“”‘’]/g, "");
+    const clean = String(raw || "")
+      .trim()
+      .replace(/[.,;:!?()"'\u201C\u201D\u2018\u2019\u0964\u0965]/g, "");
     if (!clean || clean.length < 3 || clean.length > 64) return;
     const key = clean.toLowerCase();
     if (seen.has(key) || STOP_WORDS.has(key)) return;
@@ -29,8 +53,7 @@ export function extractKeyterms(text, extraTerms = []) {
 
   for (const t of extraTerms) pushTerm(t);
 
-  // Pull capitalized Latin words/phrases and significant Devanagari tokens
-  const matches = String(text || "").match(/[A-Z][a-zA-Z-]{2,}(?:\s+[A-Z][a-zA-Z-]{2,})?|[\u0900-\u097F]{4,}/g) || [];
+  const matches = String(text || "").match(KEYTERM_REGEX) || [];
   for (const m of matches) {
     pushTerm(m);
     if (terms.length >= 24) break;
@@ -40,7 +63,153 @@ export function extractKeyterms(text, extraTerms = []) {
 }
 
 /**
+ * Split text into chunks strictly <= maxChars (default 950) for Mayura v1 (1,000-char hard limit).
+ * Prefers sentence boundaries, then whitespace, then hard splits only if a single word exceeds maxChars.
+ */
+export function chunkTextForTranslation(text, maxChars = 950) {
+  const clean = String(text || "").trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const sentences = splitIntoSentences(clean);
+  const chunks = [];
+  let buf = "";
+
+  const pushWordSplit = (longStr) => {
+    const words = longStr.split(/\s+/).filter(Boolean);
+    for (const w of words) {
+      if (w.length > maxChars) {
+        if (buf) {
+          chunks.push(buf.trim());
+          buf = "";
+        }
+        for (let i = 0; i < w.length; i += maxChars) {
+          chunks.push(w.slice(i, i + maxChars));
+        }
+      } else if (!buf) {
+        buf = w;
+      } else if (buf.length + 1 + w.length <= maxChars) {
+        buf += " " + w;
+      } else {
+        chunks.push(buf.trim());
+        buf = w;
+      }
+    }
+  };
+
+  for (const sentence of sentences) {
+    const s = sentence.trim();
+    if (!s) continue;
+    if (s.length > maxChars) {
+      if (buf) {
+        chunks.push(buf.trim());
+        buf = "";
+      }
+      pushWordSplit(s);
+      continue;
+    }
+    if (!buf) {
+      buf = s;
+    } else if (buf.length + 1 + s.length <= maxChars) {
+      buf += " " + s;
+    } else {
+      chunks.push(buf.trim());
+      buf = s;
+    }
+  }
+  if (buf.trim()) chunks.push(buf.trim());
+  return chunks;
+}
+
+/**
+ * Split a passage into display sentences while keeping punctuation intact.
+ * Supports Latin (. ! ? ;) and Indic danda (। ॥) boundaries.
+ */
+export function splitIntoSentences(text) {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return [];
+  const rawParts = clean.split(/(?<=[.!?।॥;])\s+|\n+/);
+  const out = rawParts.map((s) => s.trim()).filter(Boolean);
+  return out.length > 0 ? out : [clean];
+}
+
+function tokenizeForMatch(text) {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .replace(/[.,;:!?()"'\u201C\u201D\u2018\u2019\u0964\u0965]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !STOP_WORDS.has(t))
+  );
+}
+
+/**
+ * Map passage sentences to key point verdicts for the Recall Mirror highlighter.
+ * Uses verbatim evidence substring matches first, falling back to token overlap.
+ */
+export function matchSentencesToKeyPoints(passageText, items = []) {
+  const sentences = splitIntoSentences(passageText);
+  const severity = { missed: 3, partial: 2, recalled: 1, neutral: 0 };
+
+  return sentences.map((sentence, idx) => {
+    const sLower = sentence.toLowerCase();
+    const sTokens = tokenizeForMatch(sentence);
+    let matched = [];
+
+    for (const item of items) {
+      const ev = String(item?.evidence || "").trim().toLowerCase();
+      if (ev && ev.length >= 6) {
+        if (sLower.includes(ev) || (sentence.length >= 10 && ev.includes(sLower))) {
+          matched.push(item);
+          continue;
+        }
+        // Overlap against evidence phrase if split across sentence punctuation
+        const evTokens = tokenizeForMatch(ev);
+        if (evTokens.size > 0) {
+          let hits = 0;
+          for (const t of evTokens) if (sTokens.has(t)) hits++;
+          if (hits / evTokens.size >= 0.45) {
+            matched.push(item);
+            continue;
+          }
+        }
+      }
+      // Fallback: overlap against key point wording
+      const kpTokens = tokenizeForMatch(item?.point || "");
+      if (kpTokens.size > 0) {
+        let hits = 0;
+        for (const t of kpTokens) if (sTokens.has(t)) hits++;
+        if (hits >= 2 && hits / kpTokens.size >= 0.35) {
+          matched.push(item);
+        }
+      }
+    }
+
+    if (matched.length === 0) {
+      return { index: idx, text: sentence, verdict: "neutral", keyPointIds: [] };
+    }
+
+    // Highlight with the most actionable verdict when a sentence backs multiple key points
+    let bestVerdict = "neutral";
+    for (const m of matched) {
+      const v = m?.evaluation?.verdict || "missed";
+      if ((severity[v] || 0) > (severity[bestVerdict] || 0)) {
+        bestVerdict = v;
+      }
+    }
+
+    return {
+      index: idx,
+      text: sentence,
+      verdict: bestVerdict,
+      keyPointIds: matched.map((m) => m.id)
+    };
+  });
+}
+
+/**
  * Map a Sarvam Prism score answer (levels 0=missed, 1=partial, 2=recalled) to a verdict object.
+ * Exposes raw topProb (never rescaled API confidence) per Sarvam Prism calibration docs.
  */
 export function normalizePrismAnswer(answer) {
   const probs = answer?.probabilities || {};
@@ -50,9 +219,6 @@ export function normalizePrismAnswer(answer) {
   const rawScore = Number.isFinite(Number(answer?.score))
     ? Number(answer.score)
     : pPartial * 1 + pRecalled * 2;
-  const confidence = Number.isFinite(Number(answer?.confidence))
-    ? Number(answer.confidence)
-    : Math.max(pMissed, pPartial, pRecalled);
 
   // Choose highest-probability bucket deterministically
   let verdict = "missed";
@@ -63,16 +229,26 @@ export function normalizePrismAnswer(answer) {
   }
   if (pRecalled >= topProb && pRecalled > pPartial) {
     verdict = "recalled";
+    topProb = pRecalled;
   }
 
-  // Normalize score to 0..100 for UI display
+  const rawTopProb = Math.max(pMissed, pPartial, pRecalled);
+  const roundedTop = Number(rawTopProb.toFixed(4));
+  const apiConfidence = Number.isFinite(Number(answer?.confidence))
+    ? Number(Number(answer.confidence).toFixed(4))
+    : null;
+
+  // Normalize expected score (0..2) to 0..100 for UI display
   const pct = Math.max(0, Math.min(100, Math.round((rawScore / 2) * 100)));
 
   return {
     verdict,
     score: Number(rawScore.toFixed(4)),
     percent: pct,
-    confidence: Number(confidence.toFixed(4)),
+    topProb: roundedTop,
+    confidence: roundedTop,
+    uncertain: rawTopProb < UNCERTAINTY_THRESHOLD,
+    apiConfidence,
     probabilities: {
       missed: Number(pMissed.toFixed(4)),
       partial: Number(pPartial.toFixed(4)),
@@ -91,6 +267,7 @@ export function summarizeRecall(items) {
       recalledCount: 0,
       partialCount: 0,
       missedCount: 0,
+      uncertainCount: 0,
       total: 0,
       grade: "needs-reread"
     };
@@ -99,12 +276,14 @@ export function summarizeRecall(items) {
   let recalledCount = 0;
   let partialCount = 0;
   let missedCount = 0;
+  let uncertainCount = 0;
 
   for (const item of items) {
     const v = item.evaluation?.verdict || "missed";
     if (v === "recalled") recalledCount++;
     else if (v === "partial") partialCount++;
     else missedCount++;
+    if (item.evaluation?.uncertain) uncertainCount++;
     sumScore += Number(item.evaluation?.score ?? 0);
   }
 
@@ -118,6 +297,7 @@ export function summarizeRecall(items) {
     recalledCount,
     partialCount,
     missedCount,
+    uncertainCount,
     total: items.length,
     grade
   };
@@ -125,7 +305,7 @@ export function summarizeRecall(items) {
 
 /**
  * SM-2-inspired spaced repetition scheduler for a recall card.
- * quality: 0..5 (mapped from verdict: missed=1, partial=3, recalled=5).
+ * Intervals progress 1d -> 3d -> 7d+ on recall; reset to 6h on missed.
  */
 export function verdictToQuality(verdict) {
   if (verdict === "recalled") return 5;
@@ -145,7 +325,7 @@ export function scheduleNextReview(prevCard = {}, qualityInput, nowMs = Date.now
   } else {
     if (reps === 0) intervalDays = 1;
     else if (reps === 1) intervalDays = 3;
-    else intervalDays = Math.max(1, Math.round(intervalDays * ease));
+    else intervalDays = Math.max(7, Math.round(intervalDays * ease));
     reps += 1;
   }
 
@@ -189,4 +369,23 @@ export function cohensKappa(goldLabels, predLabels) {
     accuracy: Number(po.toFixed(4)),
     kappa: Number(kappa.toFixed(4))
   };
+}
+
+/**
+ * Build a multi-class confusion matrix (rows=gold, cols=pred).
+ */
+export function confusionMatrix(goldLabels, predLabels, classes = ["missed", "partial", "recalled"]) {
+  const matrix = {};
+  for (const g of classes) {
+    matrix[g] = {};
+    for (const p of classes) matrix[g][p] = 0;
+  }
+  for (let i = 0; i < Math.min(goldLabels.length, predLabels.length); i++) {
+    const g = goldLabels[i];
+    const p = predLabels[i];
+    if (matrix[g] && p in matrix[g]) {
+      matrix[g][p] += 1;
+    }
+  }
+  return matrix;
 }

@@ -1,0 +1,103 @@
+{
+  "ranAt": "2026-12-25T10:45:42.789Z",
+  "okCount": 12,
+  "total": 12,
+  "voices": [
+    {
+      "code": "en-IN",
+      "name": "English (Indian)",
+      "speaker": "shubh_en_audiobook",
+      "ok": true,
+      "wavBytes": 60020,
+      "latencyMs": 1627
+    },
+    {
+      "code": "hi-IN",
+      "name": "Hindi",
+      "speaker": "roopa_hi_narration",
+      "ok": true,
+      "wavBytes": 81188,
+      "latencyMs": 1909
+    },
+    {
+      "code": "bn-IN",
+      "name": "Bengali",
+      "speaker": "roopa_bn_conversational",
+      "ok": true,
+      "wavBytes": 74132,
+      "latencyMs": 771
+    },
+    {
+      "code": "ta-IN",
+      "name": "Tamil",
+      "speaker": "gokul_ta_narration",
+      "ok": true,
+      "wavBytes": 91772,
+      "latencyMs": 829
+    },
+    {
+      "code": "te-IN",
+      "name": "Telugu",
+      "speaker": "kavitha_te_narration",
+      "ok": true,
+      "wavBytes": 109412,
+      "latencyMs": 678
+    },
+    {
+      "code": "kn-IN",
+      "name": "Kannada",
+      "speaker": "chaitra_kn_narration",
+      "ok": true,
+      "wavBytes": 74132,
+      "latencyMs": 573
+    },
+    {
+      "code": "ml-IN",
+      "name": "Malayalam",
+      "speaker": "anagha_ml_companion",
+      "ok": true,
+      "wavBytes": 81188,
+      "latencyMs": 591
+    },
+    {
+      "code": "mr-IN",
+      "name": "Marathi",
+      "speaker": "mrunal_mr_narration",
+      "ok": true,
+      "wavBytes": 67076,
+      "latencyMs": 570
+    },
+    {
+      "code": "gu-IN",
+      "name": "Gujarati",
+      "speaker": "pooja_gu_conversational",
+      "ok": true,
+      "wavBytes": 70604,
+      "latencyMs": 576
+    },
+    {
+      "code": "pa-IN",
+      "name": "Punjabi",
+      "speaker": "harpreet_pa_narration",
+      "ok": true,
+      "wavBytes": 60020,
+      "latencyMs": 555
+    },
+    {
+      "code": "od-IN",
+      "name": "Odia",
+      "speaker": "debasish_or_narration",
+      "ok": true,
+      "wavBytes": 84716,
+      "latencyMs": 620
+    },
+    {
+      "code": "hinglish(hi-IN)",
+      "name": "Hinglish",
+      "speaker": "shubh_enhi_companion",
+      "ok": true,
+      "wavBytes": 102356,
+      "latencyMs": 639
+    }
+  ]
+}
