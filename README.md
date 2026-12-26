@@ -4,6 +4,8 @@ Read a page in any script. Explain it back in your own tongue. See what stuck.
 
 Built for the Sarvam Year-End Hackathon (Track 1: Read More Books).
 
+Live demo: https://panna-nw8u.onrender.com
+
 ## What Panna does
 
 1. **Read or scan a page:** Pick one of 6 built-in public-domain Indian classics (English, Hindi, Tamil, and Bengali), paste any paragraph, or upload a photo/PDF of a printed book page parsed via Sarvam Document AI (`sarvam-vision-v1`).

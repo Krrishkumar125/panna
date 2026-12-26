@@ -3,6 +3,7 @@ import { WavRecorder, blobToBase64 } from "/audio.js";
 const STORAGE_KEY_HISTORY = "panna_history_v1";
 const STORAGE_KEY_DECK = "panna_deck_v1";
 const STORAGE_KEY_SAMPLE = "panna_sample_shelf_v1";
+const STORAGE_KEY_PASSAGES = "panna_passage_snapshots_v1";
 const STORAGE_KEY_THEME = "panna_theme_v1";
 
 const SPINE_COLORS = [
@@ -358,9 +359,47 @@ function clearLocalShelf() {
   localStorage.removeItem(STORAGE_KEY_HISTORY);
   localStorage.removeItem(STORAGE_KEY_DECK);
   localStorage.removeItem(STORAGE_KEY_SAMPLE);
+  localStorage.removeItem(STORAGE_KEY_PASSAGES);
   updateShelfStats();
   renderDeckView();
   showToast("Local reading shelf cleared.");
+}
+
+function rememberPassageSnapshot(passage) {
+  if (!passage || !passage.id || !passage.text) return;
+  const snaps = loadJson(STORAGE_KEY_PASSAGES, {});
+  snaps[passage.id] = {
+    id: passage.id,
+    title: passage.title,
+    author: passage.author,
+    language: passage.language,
+    category: passage.category,
+    readMinutes: passage.readMinutes,
+    source: passage.source,
+    year: passage.year,
+    text: passage.text
+  };
+  const ids = Object.keys(snaps);
+  if (ids.length > 40) delete snaps[ids[0]];
+  saveJson(STORAGE_KEY_PASSAGES, snaps);
+}
+
+async function reopenShelfPassage(card) {
+  closeAllOverlays();
+  const known = state.passages.find((item) => item.id === card.passageId);
+  if (known) {
+    await openLibraryPassage(card.passageId);
+    showToast("Page reopened for a spaced recheck. Close it and speak what you remember.");
+    return;
+  }
+  const snaps = loadJson(STORAGE_KEY_PASSAGES, {});
+  const snap = snaps[card.passageId];
+  if (snap && snap.text) {
+    loadPassageOntoDesk(snap);
+    showToast("Saved page reopened for a spaced recheck. Close it and speak what you remember.");
+    return;
+  }
+  showToast("This page is not stored on this device anymore. Open it again from the classics, paste, or scan.", true);
 }
 
 function saveSessionToLocal(result) {
@@ -369,6 +408,7 @@ function saveSessionToLocal(result) {
     saveJson(STORAGE_KEY_HISTORY, []);
     saveJson(STORAGE_KEY_DECK, []);
   }
+  rememberPassageSnapshot(state.currentPassage);
   const history = loadJson(STORAGE_KEY_HISTORY, []);
   history.unshift({
     at: new Date().toISOString(),
@@ -454,7 +494,12 @@ function renderDeckView() {
       head.append(title, due);
       const p = document.createElement("p");
       p.textContent = card.point;
-      el.append(head, p);
+      const recheck = document.createElement("button");
+      recheck.type = "button";
+      recheck.className = "btn-ghost-link recheck-btn";
+      recheck.textContent = isDue ? "Recheck this page" : "Open this page";
+      recheck.addEventListener("click", () => reopenShelfPassage(card));
+      el.append(head, p, recheck);
       deckList.append(el);
     }
   }

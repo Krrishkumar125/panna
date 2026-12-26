@@ -1668,6 +1668,7 @@ body.dark .spine-rail {
 }
 
 .index-card p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--ink); }
+.recheck-btn { align-self: flex-start; margin-top: 4px; }
 .due-tag { font-weight: 700; color: var(--saffron-deep); }
 .due-tag.ok { color: var(--sage); }
 
