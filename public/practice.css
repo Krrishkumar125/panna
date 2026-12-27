@@ -187,7 +187,14 @@ body:has(.bookmark-dialog[open]) {overflow:hidden}
 body[data-act=read] .reader-tools {border:1px solid var(--line); padding:3px; background:var(--bg-paper); border-radius:15px}
 .reader-tools button {min-height:40px}
 .reader-tools #focus {border-left:1px solid var(--line);border-radius:0 10px 10px 0;padding-inline:15px}
-#pageEmblem {float:right; margin:0 0 6px 18px;display:grid;place-items:center;width:76px;height:76px;border-radius:50%;
+@media(min-width:761px) {
+  .page-heading:has(#pageEmblem:not([hidden])) {
+    display:grid;grid-template-columns:minmax(0,1fr) 76px;align-items:center;column-gap:22px;
+  }
+  .page-heading #readTitle {align-self:end}
+  .page-heading #readAuthor {align-self:start}
+}
+#pageEmblem {grid-area:1/2/3/3; margin:0;display:grid;place-items:center;width:76px;height:76px;border-radius:50%;
   outline:1px solid var(--line-strong); outline-offset:4px}
 #pageEmblem i {width:57px;height:55px}
 #guideToggle {font-size:13px;gap:6px;min-height:40px;padding:0 8px}
