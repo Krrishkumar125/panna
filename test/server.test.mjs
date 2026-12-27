@@ -417,3 +417,32 @@ test("the second model is budgeted only on uncertain grades and an exhausted bud
   assert.equal(result.escalationError, "DAILY_BUDGET_GUARD");
   assert.equal(result.items[0].evaluation.verdict, "partial");
 });
+
+test("SEO endpoints: robots.txt, sitemap.xml, canonical metadata, and real 404s", async () => {
+  await withServer(async ({ baseUrl }) => {
+    const robots = await fetch(`${baseUrl}/robots.txt`);
+    assert.equal(robots.status, 200);
+    assert.match(robots.headers.get("content-type") || "", /^text\/plain/);
+    const robotsTxt = await robots.text();
+    assert.ok(robotsTxt.includes("Disallow: /api/"));
+    assert.ok(robotsTxt.includes("Sitemap: https://panna-nw8u.onrender.com/sitemap.xml"));
+
+    const sitemap = await fetch(`${baseUrl}/sitemap.xml`);
+    assert.equal(sitemap.status, 200);
+    assert.match(sitemap.headers.get("content-type") || "", /^application\/xml/);
+    const sitemapXml = await sitemap.text();
+    assert.ok(sitemapXml.includes("<loc>https://panna-nw8u.onrender.com/</loc>"));
+
+    const home = await fetch(`${baseUrl}/`);
+    assert.equal(home.status, 200);
+    const html = await home.text();
+    assert.ok(html.includes('<link rel="canonical" href="https://panna-nw8u.onrender.com/" />'));
+    assert.ok(html.includes('<meta name="robots" content="index, follow, max-image-preview:large" />'));
+    assert.ok(html.includes('<meta property="og:url" content="https://panna-nw8u.onrender.com/" />'));
+    assert.ok(html.includes('"@type": "WebApplication"'));
+
+    const missing = await fetch(`${baseUrl}/does-not-exist`);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("x-robots-tag"), "noindex, nofollow");
+  });
+});

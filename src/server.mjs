@@ -51,6 +51,8 @@ function languageBreakdownFromRows(rows) {
 const MIME_TYPES = {
   ".webmanifest": "application/manifest+json",
   ".html": "text/html; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
@@ -221,20 +223,16 @@ function serveStatic(reqPath, res) {
     return;
   }
   if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
-    const fallback = path.join(PUBLIC_DIR, "index.html");
-    if (fs.existsSync(fallback) && !cleanPath.startsWith("/api/")) {
-      const html = fs.readFileSync(fallback);
-      res.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Length": html.length,
-        "X-Content-Type-Options": "nosniff",
-        "X-Frame-Options": "DENY",
-        "Referrer-Policy": "no-referrer"
-      });
-      res.end(html);
-      return;
-    }
-    sendJson(res, 404, { ok: false, error: "Not found" });
+    const body = Buffer.from("Not Found\n");
+    res.writeHead(404, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": body.length,
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow"
+    });
+    res.end(body);
     return;
   }
   const ext = path.extname(resolved).toLowerCase();
