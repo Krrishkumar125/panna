@@ -172,7 +172,11 @@ export function createLineReader({state, post, play, stopAudio, getLangInfo, rec
   dialog.addEventListener("close", () => {
     reset();
     player.removeAttribute("src");
-    if (openedFrom?.isConnected) openedFrom.focus({preventScroll:true});
+    if (!$("guideDock").hidden && page) {
+      const current = $("readText").querySelectorAll(".read-line")[index];
+      current?.focus({preventScroll:true});
+      current?.scrollIntoView({block:"center"});
+    } else if (openedFrom?.isConnected) openedFrom.focus({preventScroll:true});
   });
   function clear() {
     page = openedFrom = target = null;

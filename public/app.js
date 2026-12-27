@@ -70,6 +70,8 @@ const state = {
   languages: FALLBACK_LANGUAGES,
   passages: PASSAGES,
   filterLang: "all",
+  savedOnly: false,
+  listLayout: read("panna_list", false) === true,
   act: "home",
   currentPassage: null,
   analysis: null,
@@ -296,6 +298,8 @@ function setAct(next) {
   $("cardLangSelect").hidden = state.demo;
   $("technical").open = false;
   if (!reading) focusMode(false);
+  if (!reading || state.demo) stopGuide();
+  if (reading && !state.demo) $("guideToggle").hidden = !$("readText").querySelector(".read-line");
   document.querySelectorAll(".act-step").forEach(btn => {
     const target = btn.dataset.actTarget;
     btn.classList.toggle("active", target === next);
@@ -747,15 +751,38 @@ async function playText(text, language, playerId, button) {
   }
 }
 
+function savedClassics(shelf) {
+  return new Set(Array.isArray(shelf.readLater) ? shelf.readLater.filter(id => state.passages.some(p => p.id === id)) : []);
+}
+
+function saveClassic(page) {
+  const shelf = getShelf();
+  const saved = savedClassics(shelf);
+  if (saved.has(page.id)) saved.delete(page.id);
+  else saved.add(page.id);
+  if (!storeShelf({ ...shelf, readLater: [...saved] })) return showToast("Could not update your saved books on this device.", true);
+  undoShelf = null;
+  $("undoClear").hidden = true;
+  renderSpineRail();
+  const pin = [...$("spineRail").querySelectorAll(".book-pin")].find(el => el.dataset.id === page.id);
+  (pin || $("showSaved")).focus({ preventScroll: true });
+  showToast(saved.has(page.id) ? "Saved for later on this device" : "Removed from saved books");
+}
+
 function renderSpineRail() {
   const rail = $("spineRail");
   if (!rail) return;
   rail.innerHTML = "";
-  const list = state.filterLang === "all"
-    ? state.passages
-    : state.passages.filter((p) => p.language === state.filterLang);
-
-  const { history, practice = [] } = getShelf();
+  const shelf = getShelf(), saved = savedClassics(shelf);
+  const list = state.passages.filter(p => (state.filterLang === "all" || p.language === state.filterLang)
+    && (!state.savedOnly || saved.has(p.id)));
+  $("showSaved").setAttribute("aria-pressed", String(state.savedOnly));
+  $("savedCount").textContent = String(saved.size);
+  $("listLayout").setAttribute("aria-pressed", String(state.listLayout));
+  rail.classList.toggle("list-layout", state.listLayout);
+  $("noSaved").hidden = !state.savedOnly || list.length > 0;
+  $("savedHint").textContent = saved.size ? "No saved books in this language." : "Use the bookmark on a cover to save it for later.";
+  const { history, practice = [] } = shelf;
   list.forEach((p, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -787,7 +814,19 @@ function renderSpineRail() {
     detail.textContent = p.readMinutes + " min" + (last ? " · " + last.percent + "% recall" : tried ? " · Practised" : "");
     btn.append(lang, art, title, author, detail);
     btn.addEventListener("click", () => loadPassageOntoDesk(p));
-    rail.append(btn);
+    const entry = document.createElement("div");
+    entry.className = "book-entry";
+    const pin = document.createElement("button");
+    pin.className = "book-pin";
+    pin.type = "button";
+    pin.dataset.id = p.id;
+    pin.setAttribute("aria-label", "Save for later · " + p.title);
+    pin.setAttribute("aria-pressed", String(saved.has(p.id)));
+    pin.title = saved.has(p.id) ? "Remove from saved" : "Save for later";
+    pin.append($("showSaved").querySelector("svg").cloneNode(true));
+    pin.addEventListener("click", () => saveClassic(p));
+    entry.append(btn, pin);
+    rail.append(entry);
   });
 }
 
@@ -822,6 +861,9 @@ function loadPassageOntoDesk(passage, demo = false) {
   renderScriptRibbon();
 
   const idx = state.passages.findIndex((p) => p.id === passage.id);
+  stopGuide();
+  $("pageEmblem").hidden = idx < 0 || demo;
+  $("pageEmblem").className = idx >= 0 ? SPINE_COLORS[idx % SPINE_COLORS.length] : "";
   const folioNum = idx >= 0 ? String(idx + 1).padStart(2, "0") : "EX";
   $("folioStamp").textContent = `FOLIO ${folioNum}`;
   $("readCategoryTag").textContent = passage.category || "Selected Page";
@@ -1577,6 +1619,64 @@ async function handleDocFile(file) {
 // ---------- Bootstrap & Event Wiring ----------
 
 
+// Reading position stays in memory. No passage text is copied to storage.
+let guideIndex = -1;
+function stopGuide() {
+  $("readText").querySelector(".guided")?.classList.remove("guided");
+  $("guideDock").hidden = true;
+  $("guideToggle").setAttribute("aria-pressed", "false");
+  document.body.classList.remove("guiding");
+  guideIndex = -1;
+}
+
+function followLine(index, scroll = true) {
+  const lines = $("readText").querySelectorAll(".read-line");
+  if (!lines.length) return;
+  lines[guideIndex]?.classList.remove("guided");
+  guideIndex = Math.max(0, Math.min(index, lines.length - 1));
+  const line = lines[guideIndex];
+  $("readText").querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
+  line.tabIndex = 0;
+  line.classList.add("guided");
+  $("guideCount").textContent = "Line " + (guideIndex + 1) + " of " + lines.length;
+  $("guideMeter").max = lines.length;
+  $("guideMeter").value = guideIndex + 1;
+  $("guideBack").disabled = guideIndex === 0;
+  $("guideNext").disabled = guideIndex === lines.length - 1;
+  if (scroll) line.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+}
+
+onClick("guideToggle", () => {
+  if (guideIndex >= 0) return stopGuide();
+  const lines = [...$("readText").querySelectorAll(".read-line")];
+  if (!lines.length) return;
+  $("guideDock").hidden = false;
+  $("guideToggle").setAttribute("aria-pressed", "true");
+  document.body.classList.add("guiding");
+  followLine(Math.max(0, lines.findIndex(line => line.tabIndex === 0)));
+  $("guideLook").focus({ preventScroll: true });
+});
+onClick("guideBack", () => followLine(guideIndex - 1));
+onClick("guideNext", () => followLine(guideIndex + 1));
+onClick("guideLook", () => $("readText").querySelector(".guided")?.click());
+onClick("guideOff", () => {
+  const current = $("readText").querySelector(".guided");
+  stopGuide();
+  current?.focus({ preventScroll: true });
+});
+$("guideDock").addEventListener("keydown", e => {
+  if (!["ArrowLeft", "ArrowRight", "Escape"].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Escape") return $("guideOff").click();
+  followLine(guideIndex + (e.key === "ArrowRight" ? 1 : -1));
+});
+$("readText").addEventListener("focusin", e => {
+  if (guideIndex >= 0 && e.target.classList.contains("read-line")) {
+    followLine([...$("readText").querySelectorAll(".read-line")].indexOf(e.target), false);
+  }
+});
+
 function focusMode(active) {
   document.body.classList.toggle("focus", active);
   $("focus").setAttribute("aria-pressed", String(active));
@@ -1756,6 +1856,18 @@ onClick("undoClear", () => {
   updateShelfStats();
 });
 
+onClick("showSaved", () => { state.savedOnly = !state.savedOnly; renderSpineRail(); });
+onClick("listLayout", () => {
+  state.listLayout = !state.listLayout;
+  write("panna_list", state.listLayout);
+  renderSpineRail();
+});
+onClick("allBooks", () => {
+  state.savedOnly = false;
+  const all = document.querySelector('.filter-chip[data-filter="all"]');
+  all.click();
+  all.focus();
+});
 document.querySelectorAll(".filter-chip").forEach((chip) => {
   chip.addEventListener("click", () => {
     document.querySelectorAll(".filter-chip").forEach((c) => {
