@@ -448,7 +448,10 @@ function loadSampleShelf() {
 function clearLocalShelf() {
   if (!window.confirm("Remove your reading history, saved pages and review cards from this device?")) return;
   const current = getShelf();
-  if (!storeShelf({ history: [], deck: [], pages: {} })) return showToast("Unable to clear this device's shelf.", true);
+  // Saved bookmarks are not part of what the confirmation lists, so keep them.
+  const cleared = { history: [], deck: [], pages: {} };
+  if (Array.isArray(current.readLater)) cleared.readLater = current.readLater;
+  if (!storeShelf(cleared)) return showToast("Unable to clear this device's shelf.", true);
   undoShelf = current;
   chapters.display(state.currentPassage);
   $("undoClear").hidden = false;
