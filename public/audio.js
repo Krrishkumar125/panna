@@ -21,53 +21,66 @@ export class WavRecorder {
 
   async start() {
     if (this.recording) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
-    });
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AudioCtx();
-    this.inputRate = this.ctx.sampleRate;
-    this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtx();
+      await this.ctx.resume();
+      if (this.cancelled) return;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+      });
+      if (this.cancelled) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.stream = stream;
+      this.inputRate = this.ctx.sampleRate;
+      this.source = this.ctx.createMediaStreamSource(stream);
+      if (this.ctx.audioWorklet) {
+        await this.ctx.audioWorklet.addModule("/pcm.js");
+        if (this.cancelled) return;
+        this.processor = new AudioWorkletNode(this.ctx, "panna-input");
+        this.processor.port.onmessage = e => this.capture(e.data);
+      } else {
+        this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+        this.processor.onaudioprocess = e => this.capture(new Float32Array(e.inputBuffer.getChannelData(0)));
+      }
+      this.source.connect(this.processor);
+      this.processor.connect(this.ctx.destination);
+      this.recording = true;
+      this.timerId = setTimeout(this.onMaxReached, this.maxSeconds * 1000);
+    } catch (error) {
+      this.cancel();
+      throw error;
+    }
+  }
+
+  capture(chunk) {
+    if (!this.recording) return;
+    this.buffers.push(chunk);
+    let sum = 0;
+    for (const sample of chunk) sum += sample * sample;
+    this.onLevel(Math.min(1, Math.sqrt(sum / chunk.length) * 4.5));
+  }
+
+  cancel() {
+    this.cancelled = true;
+    this.recording = false;
+    clearTimeout(this.timerId);
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.processor?.port?.close();
+    this.processor?.disconnect();
+    this.source?.disconnect();
+    if (this.ctx && this.ctx.state !== "closed") this.ctx.close().catch(() => {});
     this.buffers = [];
-    this.recording = true;
-
-    this.processor.onaudioprocess = (event) => {
-      if (!this.recording) return;
-      const chunk = event.inputBuffer.getChannelData(0);
-      this.buffers.push(new Float32Array(chunk));
-      let sum = 0;
-      for (let i = 0; i < chunk.length; i++) sum += chunk[i] * chunk[i];
-      const rms = Math.sqrt(sum / chunk.length);
-      this.onLevel(Math.min(1, rms * 4.5));
-    };
-
-    this.source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
-
-    this.timerId = setTimeout(() => {
-      if (this.recording) this.onMaxReached();
-    }, this.maxSeconds * 1000);
+    this.onLevel(0);
   }
 
   async stop() {
     if (!this.recording) return null;
-    this.recording = false;
-    if (this.timerId) {
-      clearTimeout(this.timerId);
-      this.timerId = null;
-    }
-    try {
-      this.processor?.disconnect();
-      this.source?.disconnect();
-      this.stream?.getTracks().forEach((t) => t.stop());
-      await this.ctx?.close();
-    } catch {
-      // Ignore cleanup errors
-    }
-    this.onLevel(0);
-
-    const merged = mergeBuffers(this.buffers);
+    const chunks = this.buffers;
+    this.cancel();
+    const merged = mergeBuffers(chunks).subarray(0, this.inputRate * this.maxSeconds);
     const downsampled = downsample(merged, this.inputRate, this.sampleRate);
     const wavBlob = encodeWav(downsampled, this.sampleRate);
     return wavBlob;

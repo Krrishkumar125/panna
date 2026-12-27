@@ -10,7 +10,7 @@ if (!envWithFallback.SARVAM_API_KEY && !envWithFallback.SARVAM_API_KEY_FILE && f
   envWithFallback.SARVAM_API_KEY_FILE = "/tmp/sarvam_api_key.txt";
 }
 const config = loadConfig(envWithFallback);
-const client = new SarvamClient({ apiKey: config.sarvamApiKey });
+const client = new SarvamClient({ apiKey: config.sarvamApiKey, baseUrl: config.sarvamBaseUrl });
 const cache = new DiskCache(config.cacheDir);
 
 if (!client.configured) {
@@ -19,12 +19,12 @@ if (!client.configured) {
 }
 
 for (const p of PASSAGES) {
-  const key = { v: 1, text: p.text, language: p.language, title: p.title };
+  const key = { text: p.text, language: p.language, title: p.title };
   if (cache.get("analyze", key)) {
     console.log("cached:", p.id);
     continue;
   }
   const analysis = await client.extractKeyPoints({ text: p.text, language: p.language, title: p.title });
-  cache.set("analyze", key, analysis);
+  if (!cache.set("analyze", key, analysis)) throw new Error("Cannot seed " + p.id);
   console.log("seeded:", p.id, analysis.keyPoints.length, "keyPoints", analysis.latencyMs, "ms");
 }

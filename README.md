@@ -1,19 +1,46 @@
 # Panna
 
-Read a page in any script. Explain it back in your own tongue. See what stuck.
+Read a page. Close it. Explain it in your own language. Find the idea you missed, then see if you can recall it without looking.
 
-Built for the Sarvam Year-End Hackathon (Track 1: Read More Books).
+[Open Panna](https://panna-nw8u.onrender.com) · [Read More Books, Track 1](https://www.sarvam.ai/year-end-hackathon) · [Demo guide](DEMO.md)
 
-Live demo: https://panna-nw8u.onrender.com
+## Try it
 
-## What Panna does
+**Without a key:** Choose **Try a sample**. Read Tagore, check an example retelling, select a highlighted passage, then try **See the second attempt**. This scripted walkthrough works without calling Sarvam. Scores and changes are illustrative and never count toward your streak.
 
-1. **Read or scan a page:** Pick one of 6 built-in public-domain Indian classics (English, Hindi, Tamil, and Bengali), paste any paragraph, or upload a photo/PDF of a printed book page parsed via Sarvam Document AI (`sarvam-vision-v1`).
-2. **Prepare blind recall:** Sarvam 105B (`sarvam-105b-conversations` on `/v2/chat/completions` with `reasoning_effort: "low"`) extracts 3 to 5 key points with verbatim evidence quotes and writes one open recall prompt. Key points stay hidden while you speak.
-3. **Explain out loud in your own language:** Record up to 30 seconds in English, Hindi, Hinglish, or regional speech. Saaras v4 (`saaras:v4`) transcribes in `codemix` mode biased with passage-specific `keyterms` extracted across Latin and all 9 Indic Unicode blocks.
-4. **See your Recall Mirror:** Sarvam Prism (`sarvam-prism` on `/v2/systemone`, System-1) grades every key point in a single batched call with 3-level probability bars (`missed`, `partial`, `recalled`), float expected score, and raw `topProb`. Any line with `topProb < 0.65` is escalated to `sarvam-105b-conversations` (System-2) for a targeted re-grade of just that line, and the Recall Mirror marks it with a small `105B re-grade` badge. `/api/recall/score` reports `router: "hybrid"`, `escalatedCount`, and per-item `gradedBy: "prism" | "105b-escalated"`. The source passage re-opens with sentences highlighted green, amber, or red.
-5. **Hear only what you missed (10s):** One tap plays a concise missed-point recap via Bulbul v4 Flash (`bulbul:v4-flash`) in any of 10 Indian languages plus English (12 verified persona voices, including Hinglish).
-6. **Keep a reading shelf:** Sessions and spaced rechecks (1d -> 3d -> 7d+) persist locally in browser `localStorage`, with a labeled 3-day sample shelf option for quick inspection.
+**Live:** Pick one of six short readings in four languages or bring a page of your own. Try reading in English and selecting हिन्दी for your voice and feedback. Close the page, speak for up to 30 seconds or type your answer. Edit the transcript before grading. A summary is optional.
+
+**After feedback:** Hear the ideas you missed, answer a targeted question, or explain the whole thing again. Attempts are compared only when they use the same evidence. A recovered idea moved from missed or partial to recalled. An immediate gain is practice, not proof of retention. Come back when the review is due and use **Test from memory** before rereading.
+
+## Run locally
+
+Use Node.js 22 or later. The server and guided sample have no runtime package dependencies.
+
+```sh
+cp .env.example .env
+# Optional for the guided sample. Required for live coaching.
+# Set SARVAM_API_KEY in .env, or point SARVAM_API_KEY_FILE to a protected file.
+npm start
+# http://127.0.0.1:3456
+```
+
+Get a key from [Sarvam Indus](https://indus.sarvam.ai/key-management). Use localhost or HTTPS for microphone access. The text path works without microphone permission. For hosting, use `HOST=0.0.0.0`, the platform's `PORT`, and a writable `PANNA_CACHE_DIR`. Check `/health` for configuration and aggregate reservations. Never commit the key.
+
+```sh
+npm test                 # Node tests with simulated provider responses
+npm run check            # Repository hygiene
+npm ci                   # Development only
+npx playwright install chromium
+npm run test:browser     # Local UI, mocked provider endpoints and synthetic audio
+```
+
+On Linux CI use `npx playwright install --with-deps chromium`. Set `CHROMIUM_PATH` for an existing executable. The browser suite runs its own local server with the API key disabled.
+
+## How the feedback works
+
+Sarvam 105B proposes 3 to 5 ideas. Panna keeps only quotes it can locate in the source, including across Unicode normalization and line breaks. With no verified quote, it asks the reader to retry. The mirror uses the corresponding text spans and leaves unrelated text uncolored. A matching quote does not guarantee a correct interpretation.
+
+For each idea, Prism estimates missed, partial and recalled probabilities. The initial percentage is 50 times the expected score on the 0 to 2 scale. Below a top probability of 0.65, a second pass rechecks that idea. A successful recheck supplies a discrete grade worth 0, 50 or 100. The details panel retains the initial probabilities. If the recheck fails, the uncertain Prism estimate remains visible. An incomplete first pass never becomes a saved zero.
 
 ## Six Sarvam AI products used
 
@@ -22,8 +49,8 @@ Live demo: https://panna-nw8u.onrender.com
 | 1 | `sarvam-vision-v1` | `POST /doc-ai/v1/job/parse` | Async PDF/photo OCR to Markdown (serverless-safe submit + 5s poll) |
 | 2 | `sarvam-105b-conversations` | `POST /v2/chat/completions` | Key-point extraction with verbatim quotes + Socratic follow-up |
 | 3 | `saaras:v4` | `POST /speech-to-text` | Code-mixed spoken recall STT with Indic + Latin `keyterms` |
-| 4 | `sarvam-prism` | `POST /v2/systemone` | Batched calibrated recall scoring (raw `topProb`, Rs 0 output tokens) |
-| 5 | `bulbul:v4-flash` | `POST /text-to-speech` | Summaries, prompts, and 10s missed-point clips across 11 languages |
+| 4 | `sarvam-prism` | `POST /v2/systemone` | Batched recall scoring with raw `topProb` |
+| 5 | `bulbul:v4-flash` | `POST /text-to-speech` | Summaries, prompts, and missed-point recaps across 11 languages |
 | 6 | `mayura:v1` | `POST /translate` | Translates summaries, prompts, and feedback (chunked <= 950 chars) |
 
 ## Verified 11-language Bulbul v4 Flash smoke test (Dec 25, 2026)
@@ -61,34 +88,19 @@ Key finding: all 6 new items (Telugu (2), Kannada (1), Malayalam (1), Gujarati (
 
 Cost note: the 24 reused rows have no per-item token counts, so their cost share is the earlier run's recorded totals split per item. The 6 new rows use recorded token usage.
 
-## Local setup
+## Privacy, cost and operation
 
-Requires Node.js >= 20 (zero external runtime dependencies).
+- Reading history (40 attempts), page snapshots and up to 120 review cards live in this browser. Clearing the shelf removes these local records. Undo is available in memory until another attempt or reload. A sample shelf is a temporary view. No account or cross-device sync.
+- Scoring sends text and recall to Sarvam. Recording sends audio for transcription when stopped. Playback is local and discarded on navigation. Speech synthesis and translation send only the relevant text. Avoid sensitive material. [Document AI](https://docs.sarvam.ai/) reports an eight-day retention window. Choosing a file submits it immediately. Closing the dialog stops polling and cannot retract an upload.
+- Panna only writes analysis for exact built-in editions to its disk cache. The cache has six slots and a seven-day freshness limit. Translations, audio and reader-supplied analysis are excluded. Operators upgrading from the old version should remove obsolete analyze, translate and tts cache directories after reviewing their contents.
+- The single-process demo reserves usage before upstream work. Defaults are 30 requests per IP per minute, 300 daily call reservations and INR 250 estimated daily spend. Set `PANNA_RATE_LIMIT_PER_MIN`, `PANNA_DAILY_LIVE_CALL_LIMIT` and `PANNA_DAILY_BUDGET_INR`. UTC counters survive restarts **only on persistent storage**. Retries, chunking, failed requests and varying document sizes can differ from estimates. Use provider controls for hard limits. Configure `TRUST_PROXY=1` only behind a proxy that sanitizes forwarding headers.
+- The historical evaluation below the API table is a small, labelled grading diagnostic. Hybrid latency combines individual grader times. It excludes OCR, speech, network time in the browser and follow-up generation. It is not a production accuracy or retention study.
 
-```bash
-cp .env.example .env
-# Add SARVAM_API_KEY from https://indus.sarvam.ai/key-management
-npm test
-npm run check
-npm start
-# Open http://127.0.0.1:3456
-```
+## Optional scripts that consume credits
 
-Environment safeguards:
-- `PANNA_RATE_LIMIT_PER_MIN` (default `30`): sliding-window per-IP limit on live API calls.
-- `PANNA_DAILY_LIVE_CALL_LIMIT` (default `300`): daily live-call circuit-breaker.
-- `PANNA_DAILY_BUDGET_INR` (default `250`): daily estimated INR spend guard. Cached samples keep working if the guard triggers.
-
-Other scripts:
-- `npm run smoke:sarvam`: live 12-voice Bulbul v4 Flash + `/v2/chat/completions` + `mayura:v1` Odia + Prism check.
-- `npm run eval:prism`: re-runs the 30-item Prism vs 105B vs hybrid benchmark live. Add `-- --reuse` to keep stored rows and call live only for items not yet measured.
-
-## Privacy and honest limits
-
-- **No accounts or database:** Shelf, reading streak, and 1d/3d/7d queue live only in browser `localStorage`.
-- **Document AI retention:** Sarvam Document AI retains uploaded files on its servers for 8 days. Upload public or non-sensitive book pages only.
-- **Eval sample size:** 30 labelled items is a small diagnostic set, not a full benchmark across all 22 Indian languages.
-- **Credit conversion:** INR cost estimates use published pay-as-you-go rates from Sarvam API docs (Rs 4/1M input on Prism, Rs 10/1M in and Rs 25/1M out on 105B, Rs 2/1,000 chars on Bulbul v4 Flash and Mayura v1).
+- `npm run seed:cache` prepares the six public passages using the server cache policy.
+- `npm run smoke:sarvam` checks the model integrations and voices.
+- `npm run eval:prism` runs the labelled evaluation. Add `-- --reuse` to reuse previous measurements.
 
 ## Public-domain sources
 

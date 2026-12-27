@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createAppServer } from "../src/server.mjs";
+import { PASSAGES } from "../src/passages.mjs";
 import { DiskCache } from "../src/cache.mjs";
 
 function makeMockSarvam() {
@@ -121,7 +122,7 @@ async function withServer(fn, extraConfig = {}) {
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
   try {
-    await fn({ baseUrl, sarvam });
+    await fn({ baseUrl, sarvam, tmpCache });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpCache, { recursive: true, force: true });
@@ -170,8 +171,15 @@ test("full end-to-end API flow with caching, Recall Mirror sentenceMap, and spli
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, language: "en-IN", title: "Gitanjali" })
     })).json();
-    assert.equal(a2.cached, true);
-    assert.equal(sarvam.counts.analyze, 1);
+    assert.equal(a2.cached, false, "user content is never cached");
+    assert.equal(sarvam.counts.analyze, 2);
+
+    const classic = () => fetch(baseUrl + "/api/analyze", {
+      method: "POST", body: JSON.stringify(PASSAGES[0])
+    }).then(r => r.json());
+    assert.equal((await classic()).cached, false);
+    assert.equal((await classic()).cached, true);
+    assert.equal(sarvam.counts.analyze, 3);
 
     const score = await (await fetch(`${baseUrl}/api/recall/score`, {
       method: "POST",
@@ -335,4 +343,25 @@ test("client hybrid router sends only uncertain lines to sarvam-105b-conversatio
   const userMsg = chatCalls[0].body.messages[1].content;
   assert.ok(userMsg.includes("kp_2"));
   assert.ok(!userMsg.includes("kp_1:"));
+});
+
+test("a concurrent request cannot spend the last reserved call twice", async () => {
+  await withServer(async ({baseUrl, sarvam}) => {
+    const call = () => fetch(baseUrl + "/api/tts", { method: "POST", body: JSON.stringify({ text: "Read me" }) });
+    const responses = await Promise.all([call(), call()]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200,503]);
+    assert.equal(sarvam.counts.tts, 1);
+  }, { dailyLiveCallLimit: 1 });
+});
+
+test("text, audio and translations from readers do not appear in the disk cache", async () => {
+  await withServer(async ({baseUrl, tmpCache}) => {
+    const text = "A reader's own long enough text for their personal reading shelf.";
+    for (const route of ["tts","translate","analyze"]) {
+      const res = await fetch(baseUrl + "/api/" + route, { method: "POST", body: JSON.stringify({ text }) });
+      assert.equal(res.status, 200);
+    }
+    assert.deepEqual(fs.readdirSync(tmpCache), ["daily-usage.json"]);
+    assert.ok(!fs.readFileSync(path.join(tmpCache,"daily-usage.json"), "utf8").includes(text));
+  });
 });

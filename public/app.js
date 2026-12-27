@@ -1,10 +1,7 @@
 import { WavRecorder, blobToBase64 } from "/audio.js";
-
-const STORAGE_KEY_HISTORY = "panna_history_v1";
-const STORAGE_KEY_DECK = "panna_deck_v1";
-const STORAGE_KEY_SAMPLE = "panna_sample_shelf_v1";
-const STORAGE_KEY_PASSAGES = "panna_passage_snapshots_v1";
-const STORAGE_KEY_THEME = "panna_theme_v1";
+import { PASSAGES } from "./classics.js";
+import { samplePage, sampleResult, examples } from "./sample.js";
+import { read, write, getShelf, storeShelf, localDay, previousCard, recordAttempt, compareAttempts } from "./shelf.js";
 
 const SPINE_COLORS = [
   "spine-indigo",
@@ -68,9 +65,9 @@ const FALLBACK_LANGUAGES = [
 
 const state = {
   languages: FALLBACK_LANGUAGES,
-  passages: [],
+  passages: PASSAGES,
   filterLang: "all",
-  act: "read", // read | recall | mirror
+  act: "home",
   currentPassage: null,
   analysis: null,
   analysisBase: null,
@@ -78,8 +75,7 @@ const state = {
   cardResult: null,
   cardResultBase: null,
   cardLang: "en-IN",
-  cardIsSample: false,
-  lastTtsKey: null,
+  demo: false,
   recorder: null,
   recordStartedAt: 0,
   recordInterval: null,
@@ -125,7 +121,7 @@ function populateLanguageSelects() {
       const opt = document.createElement("option");
       opt.value = lang.code;
       opt.textContent = compact
-        ? `${lang.nativeName} (${getShortLang(lang.code)})`
+        ? lang.nativeName
         : `${lang.nativeName} - ${lang.name} (${lang.code})`;
       sel.append(opt);
     }
@@ -137,7 +133,7 @@ function populateLanguageSelects() {
 function updateSpeakerBadge(langCode) {
   const info = getLangInfo(langCode);
   const badge = $("cardSpeakerBadge");
-  if (badge) badge.textContent = info.speaker || "bulbul:v4-flash";
+  if (badge) badge.textContent = info.nativeName;
 }
 
 function recordMetric(step, model, latencyMs, detail = "") {
@@ -172,74 +168,135 @@ function renderMetrics() {
   }
 }
 
-async function apiPost(url, payload) {
+
+// One owner per async activity. Leaving a view invalidates its pending writes,
+// including requests that have already reached the server.
+const jobs = new Map();
+
+function cancelJob(name) {
+  jobs.get(name)?.abort();
+  jobs.delete(name);
+}
+
+function begin(name) {
+  cancelJob(name);
+  const controller = new AbortController();
+  jobs.set(name, controller);
+  return controller.signal;
+}
+
+async function apiPost(url, payload, signal) {
+  signal.throwIfAborted();
   const res = await fetch(url, {
-    method: "POST",
+    method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  const data = await res.json().catch(() => ({ ok: false, error: "Unexpected server response" }));
+  const data = await res.json().catch(() => ({}));
+  signal.throwIfAborted();
   if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    if (data.code === "MISSING_API_KEY" || res.status === 402 || data.code === "DAILY_BUDGET_GUARD") {
+      throw new Error("Live coaching is unavailable. Try the guided sample from the library.");
+    }
+    throw new Error(data.error || "No response from the coach. Please try again.");
   }
   return data;
 }
 
-// ---------- 3-Act Book Stage Controller ----------
-function setAct(nextAct) {
-  state.act = nextAct;
-  document.body.dataset.act = nextAct;
-
-  const isRecall = nextAct === "recall";
-  const isMirror = nextAct === "mirror";
-
-  const curtain = $("vellumCurtain");
-  if (curtain) curtain.setAttribute("aria-hidden", isRecall ? "false" : "true");
-
-  $("readTextWrap").hidden = isMirror;
-  $("mirrorTextWrap").hidden = !isMirror;
-  $("act1Actions").hidden = isMirror;
-  $("mirrorDeck").hidden = !isMirror;
-  $("analysisReady").hidden = isMirror || !state.analysis;
-  $("mirrorSampleBadge").hidden = !(isMirror && state.cardIsSample);
-
-  const steps = document.querySelectorAll(".act-step");
-  const order = { read: 0, recall: 1, mirror: 2 };
-  const cur = order[nextAct] ?? 0;
-  steps.forEach((btn) => {
-    const target = btn.dataset.actTarget;
-    const idx = order[target] ?? 0;
-    btn.classList.toggle("active", target === nextAct);
-    btn.classList.toggle("done", idx < cur);
-  });
-
-  if (isRecall) {
-    voiceOrb.start();
-  } else {
-    voiceOrb.stop();
+function stopAudio() {
+  cancelJob("audio");
+  clearTimeout(previewStopTimer);
+  for (const player of document.querySelectorAll("audio")) player.pause();
+  for (const id of ["scriptPreviewBtn", "playSummaryBtn", "playPromptBtn", "playFeedbackBtn"]) {
+    $(id).classList.remove("playing", "loading");
+    $(id).disabled = false;
   }
-
-  if (isMirror) {
-    requestAnimationFrame(() => {
-      const wrap = $("bookWrapper");
-      if (wrap && !prefersReducedMotion()) {
-        const top = wrap.getBoundingClientRect().top + window.scrollY - 76;
-        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-      }
-    });
-  }
+  stopCardAudio();
 }
 
-// ---------- Drawers & Modals ----------
+function setAct(next) {
+  if (next !== "home" && !state.currentPassage) return;
+  if (next === "mirror" && !state.cardResult) return;
+  for (const key of jobs.keys()) cancelJob(key);
+  stopAudio();
+  resetRecorder();
+  state.act = next;
+  document.body.dataset.act = next;
+  const home = next === "home", reading = next === "read", speaking = next === "recall", mirror = next === "mirror";
+  $("home").hidden = $("spineShelf").hidden = !home;
+  $("readerNav").hidden = $("bookWrapper").hidden = home;
+  document.querySelector(".act-rail").hidden = home;
+  document.querySelector(".reader-tools").hidden = !reading;
+  document.querySelector(".folio-head").hidden = speaking;
+  document.querySelector(".silk-ribbon").hidden = speaking;
+  $("pageSurface").hidden = speaking;
+  $("pageSurface").inert = speaking;
+  $("vellumCurtain").hidden = !speaking;
+  $("vellumCurtain").setAttribute("aria-hidden", String(!speaking));
+  $("readTextWrap").hidden = $("act1Actions").hidden = !reading;
+  $("mirrorTextWrap").hidden = $("mirrorDeck").hidden = $("technical").hidden = !mirror;
+  $("scriptRibbon").hidden = !reading || state.demo;
+  $("analysisReady").hidden = !reading || !state.analysis;
+  $("sampleMode").hidden = !(reading && state.demo);
+  $("prepareBtn").hidden = state.demo;
+  $("prepareBtn").disabled = false;
+  $("prepareBtn").textContent = state.analysis ? "Show summary" : "Prepare a summary";
+  $("closePageBtn").querySelector("span").textContent = state.demo ? "See a sample answer" : "Close page & recall";
+  $("mirrorSampleBadge").hidden = !(mirror && state.demo);
+  $("globalLangSelect").disabled = state.demo && !home;
+  $("voiceTools").hidden = state.demo;
+  $("sampleRecall").hidden = !state.demo;
+  $("previewMirrorBtn").hidden = $("instantDemoFromRecallBtn").hidden = state.demo || state.currentPassage?.id !== samplePage.id;
+  $("fillSampleBtn").hidden = state.demo || !examples[state.currentPassage?.id];
+  $("answerEditor").hidden = state.demo;
+  $("sampleText").hidden = !state.demo;
+  $("scoreBtn").disabled = $("discard").disabled = false;
+  $("scoreBtn").querySelector("span").textContent = state.demo ? "Reveal sample results" : "Check my recall";
+  $("recallPromptBanner").textContent = state.demo ?
+    (state.demoRetry ? "What did the reader add?" : "What did this reader remember?") :
+    (state.analysisLang === state.sessionLang && state.analysis?.recallPrompt) ||
+    getLangInfo(state.sessionLang).prompt || SCRIPT_PREVIEW_LINES[state.sessionLang];
+  $("cardLangSelect").disabled = false;
+  $("cardLangSelect").hidden = state.demo;
+  $("technical").open = false;
+  if (!reading) focusMode(false);
+  document.querySelectorAll(".act-step").forEach(btn => {
+    const target = btn.dataset.actTarget;
+    btn.classList.toggle("active", target === next);
+    btn.classList.toggle("done", ["read","recall","mirror"].indexOf(target) < ["read","recall","mirror"].indexOf(next));
+    btn.disabled = target === "mirror" && !state.cardResult;
+    if (target === next) btn.setAttribute("aria-current", "step");
+    else btn.removeAttribute("aria-current");
+  });
+  if (home) {
+    state.currentPassage = null;
+    state.analysis = state.analysisBase = state.cardResult = state.cardResultBase = null;
+    $("recallTranscript").value = "";
+    $("globalLangSelect").value = state.preferred || "en-IN";
+    renderSpineRail();
+    updateShelfStats();
+  }
+  if (speaking) voiceOrb.start();
+  else voiceOrb.stop();
+  window.scrollTo(0, 0);
+  const target = home ? "startReading" : reading ? "readTitle" : mirror ? "cardGradeTag" : state.demo ? "scoreBtn" : "recordBtn";
+  $(target).focus({ preventScroll: true });
+  if (mirror && !state.demo) switchCardLang(state.sessionLang);
+  if (reading && state.analysisBase && state.analysisLang !== state.sessionLang) translateAnalysisTo(state.sessionLang);
+}
+
 let activeOverlay = null;
 
 function openOverlay(id, triggerBtn) {
   closeAllOverlays();
+  if (state.recorder || jobs.has("record")) resetRecorder();
+  stopAudio();
   const el = $(id);
   if (!el) return;
   el.hidden = false;
   $("drawerScrim").hidden = false;
   activeOverlay = { id, triggerBtn };
+  $("mainDesk").inert = document.querySelector(".topbar").inert = true;
   if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "true");
   document.body.style.overflow = "hidden";
   if (id === "shelfDrawer") renderDeckView();
@@ -248,6 +305,9 @@ function openOverlay(id, triggerBtn) {
 }
 
 function closeAllOverlays() {
+  if (activeOverlay?.id === "uploadModal") cancelUpload();
+  sampleShelf = null;
+  $("mainDesk").inert = document.querySelector(".topbar").inert = false;
   for (const id of ["shelfDrawer", "stackDrawer", "pasteModal", "uploadModal"]) {
     const el = $(id);
     if (el) el.hidden = true;
@@ -262,30 +322,13 @@ function closeAllOverlays() {
 }
 
 // ---------- Local Storage Reading Shelf & Streak ----------
-function loadJson(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveJson(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 function computeStreakDays(history) {
   if (!Array.isArray(history) || history.length === 0) return 0;
-  const days = new Set(history.map((h) => new Date(h.at).toISOString().slice(0, 10)));
+  const days = new Set(history.map((h) => localDay(h.at)));
   let streak = 0;
   const cursor = new Date();
   for (let i = 0; i < 30; i++) {
-    const key = cursor.toISOString().slice(0, 10);
+    const key = localDay(cursor);
     if (days.has(key)) {
       streak++;
       cursor.setDate(cursor.getDate() - 1);
@@ -302,11 +345,11 @@ function renderWeekDots(history) {
   const wrap = $("weekDots");
   if (!wrap) return;
   wrap.innerHTML = "";
-  const activeDays = new Set((history || []).map((h) => new Date(h.at).toISOString().slice(0, 10)));
+  const activeDays = new Set((history || []).map((h) => localDay(h.at)));
   const cursor = new Date();
   cursor.setDate(cursor.getDate() - 6);
   for (let i = 0; i < 7; i++) {
-    const key = cursor.toISOString().slice(0, 10);
+    const key = localDay(cursor);
     const dot = document.createElement("span");
     dot.className = "week-dot" + (activeDays.has(key) ? " active" : "");
     dot.title = key;
@@ -315,26 +358,29 @@ function renderWeekDots(history) {
   }
 }
 
-function updateShelfStats() {
-  const history = loadJson(STORAGE_KEY_HISTORY, []);
-  const deck = loadJson(STORAGE_KEY_DECK, []);
-  const now = Date.now();
-  const dueCount = deck.filter((c) => new Date(c.dueAt).getTime() <= now).length;
-  const streak = computeStreakDays(history);
-  const isSample = localStorage.getItem(STORAGE_KEY_SAMPLE) === "1";
 
-  const pip = $("topStreakPip");
-  if (pip) pip.textContent = `${streak}d`;
-  const badge = $("dueBadge");
-  if (badge) {
-    badge.textContent = String(dueCount);
-    badge.hidden = dueCount === 0;
-  }
-  const notice = $("deckSampleNotice");
-  if (notice) notice.hidden = !isSample;
+let sampleShelf = null;
+let undoShelf = null;
+
+function updateShelfStats() {
+  const { history, deck } = getShelf();
+  const due = deck.filter(c => new Date(c.dueAt) <= Date.now()).length;
+  $("topStreakPip").textContent = computeStreakDays(history) + "d";
+  $("dueBadge").hidden = !due;
+  $("dueBadge").textContent = due;
+  $("resumeRow").hidden = !history.length && !due;
+  $("resumeBtn").hidden = !history.length;
+  $("resumeBtn").textContent = history.length ? "Continue · " + history[0].title + " →" : "";
+  $("reviewsBtn").hidden = !due;
+  $("reviewsBtn").textContent = "Test from memory · " + due + (due === 1 ? " idea due" : " ideas due");
 }
 
 function loadSampleShelf() {
+  if (sampleShelf) {
+    sampleShelf = null;
+    renderDeckView();
+    return;
+  }
   const now = Date.now();
   const dayMs = 86400000;
   const sampleHistory = [
@@ -347,119 +393,64 @@ function loadSampleShelf() {
     { cardId: "en-gitanjali-35:kp_2", passageId: "en-gitanjali-35", passageTitle: "Gitanjali, Verse 35", passageLanguage: "en-IN", point: "Clear stream of reason must not lose its way in dead habit.", verdict: "partial", percent: 56, dueAt: new Date(now + 2 * dayMs).toISOString(), intervalDays: 3, reps: 1, ease: 2.5 },
     { cardId: "ta-tirukkural-1:kp_1", passageId: "ta-tirukkural-1", passageTitle: "திருக்குறள், கடவுள் வாழ்த்து", passageLanguage: "ta-IN", point: "கற்றதன் பயன் மெய்யறிவுடையவனின் திருவடிகளை வணங்குவது.", verdict: "recalled", percent: 91, dueAt: new Date(now + 6 * dayMs).toISOString(), intervalDays: 7, reps: 2, ease: 2.6 }
   ];
-  saveJson(STORAGE_KEY_HISTORY, sampleHistory);
-  saveJson(STORAGE_KEY_DECK, sampleDeck);
-  localStorage.setItem(STORAGE_KEY_SAMPLE, "1");
-  updateShelfStats();
+
+  sampleShelf = { history: sampleHistory, deck: sampleDeck };
   renderDeckView();
-  showToast("Loaded 3-day sample shelf (marked as Sample data).");
 }
 
 function clearLocalShelf() {
-  localStorage.removeItem(STORAGE_KEY_HISTORY);
-  localStorage.removeItem(STORAGE_KEY_DECK);
-  localStorage.removeItem(STORAGE_KEY_SAMPLE);
-  localStorage.removeItem(STORAGE_KEY_PASSAGES);
+  if (!window.confirm("Remove your reading history, saved pages and review cards from this device?")) return;
+  const current = getShelf();
+  if (!storeShelf({ history: [], deck: [], pages: {} })) return showToast("Unable to clear this device's shelf.", true);
+  undoShelf = current;
+  $("undoClear").hidden = false;
   updateShelfStats();
   renderDeckView();
-  showToast("Local reading shelf cleared.");
+  renderSpineRail();
 }
 
-function rememberPassageSnapshot(passage) {
-  if (!passage || !passage.id || !passage.text) return;
-  const snaps = loadJson(STORAGE_KEY_PASSAGES, {});
-  snaps[passage.id] = {
-    id: passage.id,
-    title: passage.title,
-    author: passage.author,
-    language: passage.language,
-    category: passage.category,
-    readMinutes: passage.readMinutes,
-    source: passage.source,
-    year: passage.year,
-    text: passage.text
-  };
-  const ids = Object.keys(snaps);
-  if (ids.length > 40) delete snaps[ids[0]];
-  saveJson(STORAGE_KEY_PASSAGES, snaps);
-}
-
-async function reopenShelfPassage(card) {
+function reopenShelfPassage(card, blind = false) {
+  const page = state.passages.find(p => p.id === card.passageId) || getShelf().pages[card.passageId];
+  if (!page) return showToast("This page is no longer available.", true);
   closeAllOverlays();
-  const known = state.passages.find((item) => item.id === card.passageId);
-  if (known) {
-    await openLibraryPassage(card.passageId);
-    showToast("Page reopened for a spaced recheck. Close it and speak what you remember.");
-    return;
+  loadPassageOntoDesk(page);
+  if (!blind) return;
+  // Retrieve before rereading. Reuse the previously verified rubric even
+  // if a later extraction would put the ideas in a different order.
+  const deck = getShelf().deck.filter(c => c.passageId === page.id);
+  if (deck.length && deck.every(c => c.evidence && page.text.includes(c.evidence))) {
+    state.reviewPoints = deck.map((c, i) => ({ id: "kp_" + (i + 1), point: c.point, evidence: c.evidence }));
   }
-  const snaps = loadJson(STORAGE_KEY_PASSAGES, {});
-  const snap = snaps[card.passageId];
-  if (snap && snap.text) {
-    loadPassageOntoDesk(snap);
-    showToast("Saved page reopened for a spaced recheck. Close it and speak what you remember.");
-    return;
-  }
-  showToast("This page is not stored on this device anymore. Open it again from the classics, paste, or scan.", true);
+  enterRecall();
+  $("recallPromptBanner").textContent = "Without rereading, what do you remember from “" + page.title + "”?";
 }
 
 function saveSessionToLocal(result) {
-  if (localStorage.getItem(STORAGE_KEY_SAMPLE) === "1") {
-    localStorage.removeItem(STORAGE_KEY_SAMPLE);
-    saveJson(STORAGE_KEY_HISTORY, []);
-    saveJson(STORAGE_KEY_DECK, []);
-  }
-  rememberPassageSnapshot(state.currentPassage);
-  const history = loadJson(STORAGE_KEY_HISTORY, []);
-  history.unshift({
-    at: new Date().toISOString(),
-    passageId: state.currentPassage.id,
-    title: state.currentPassage.title,
-    language: state.currentPassage.language,
-    percent: result.summary.overallPercent,
-    grade: result.summary.grade,
-    recalled: result.summary.recalledCount,
-    partial: result.summary.partialCount,
-    missed: result.summary.missedCount,
-    total: result.summary.total
-  });
-  saveJson(STORAGE_KEY_HISTORY, history.slice(0, 40));
-
-  const deck = loadJson(STORAGE_KEY_DECK, []);
-  for (const item of result.items) {
-    const cardId = `${state.currentPassage.id}:${item.id}`;
-    const existingIdx = deck.findIndex((c) => c.cardId === cardId);
-    const entry = {
-      cardId,
-      passageId: state.currentPassage.id,
-      passageTitle: state.currentPassage.title,
-      passageLanguage: state.currentPassage.language,
-      point: item.point,
-      verdict: item.evaluation.verdict,
-      percent: item.evaluation.percent,
-      dueAt: item.nextReview.dueAt,
-      intervalDays: item.nextReview.intervalDays,
-      reps: item.nextReview.reps,
-      ease: item.nextReview.ease
-    };
-    if (existingIdx >= 0) deck[existingIdx] = entry;
-    else deck.unshift(entry);
-  }
-  saveJson(STORAGE_KEY_DECK, deck.slice(0, 120));
+  const shelf = getShelf();
+  const page = state.currentPassage;
+  const previous = shelf.history.find(h => h.passageId === page.id);
+  const updated = recordAttempt(shelf, page, result);
+  state.comparison = compareAttempts(previous, updated.history[0]);
+  state.saved = storeShelf(updated);
+  undoShelf = null;
+  $("undoClear").hidden = true;
   updateShelfStats();
 }
 
 function formatDue(iso) {
   const diffMs = new Date(iso).getTime() - Date.now();
   if (diffMs <= 0) return "Due now";
-  const hours = Math.round(diffMs / 3600000);
+  const hours = Math.max(1, Math.round(diffMs / 3600000));
   if (hours < 24) return `In ${hours}h`;
   return `In ${Math.round(hours / 24)}d`;
 }
 
 function renderDeckView() {
-  const history = loadJson(STORAGE_KEY_HISTORY, []);
-  const deck = loadJson(STORAGE_KEY_DECK, []);
-  const isSample = localStorage.getItem(STORAGE_KEY_SAMPLE) === "1";
+  const { history, deck } = sampleShelf || getShelf();
+  const isSample = Boolean(sampleShelf);
+  $("deckSampleBtn").textContent = isSample ? "Return to my shelf" : "Preview sample shelf";
+  $("clearHistoryBtn").hidden = isSample || !(history.length || deck.length);
+  $("undoClear").hidden = isSample || !undoShelf;
   const now = Date.now();
 
   $("statStreak").textContent = String(computeStreakDays(history));
@@ -480,7 +471,10 @@ function renderDeckView() {
     deckList.append(empty);
   } else {
     const sorted = [...deck].sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
-    for (const card of sorted.slice(0, 18)) {
+    const seenPassages = new Set();
+    for (const card of sorted) {
+      if (seenPassages.has(card.passageId)) continue;
+      seenPassages.add(card.passageId);
       const el = document.createElement("div");
       el.className = "index-card";
       const isDue = new Date(card.dueAt).getTime() <= now;
@@ -493,13 +487,14 @@ function renderDeckView() {
       due.textContent = formatDue(card.dueAt);
       head.append(title, due);
       const p = document.createElement("p");
-      p.textContent = card.point;
+      p.textContent = isDue && !isSample ? "Due for a memory check. Try it before rereading." : card.point;
       const recheck = document.createElement("button");
       recheck.type = "button";
       recheck.className = "btn-ghost-link recheck-btn";
-      recheck.textContent = isDue ? "Recheck this page" : "Open this page";
-      recheck.addEventListener("click", () => reopenShelfPassage(card));
-      el.append(head, p, recheck);
+      recheck.textContent = isDue ? "Test from memory" : "Open this page";
+      recheck.addEventListener("click", () => reopenShelfPassage(card, isDue));
+      el.append(head, p);
+      if (!isSample) el.append(recheck);
       deckList.append(el);
     }
   }
@@ -638,57 +633,71 @@ function renderScriptRibbon() {
     track.append(btn);
   });
   const voice = $("scriptRibbonVoice");
-  if (voice) voice.textContent = getLangInfo(state.sessionLang).speaker || "";
+  if (voice) voice.textContent = getLangInfo(state.sessionLang).nativeName;
 }
 
 function chooseComfortLanguage(code) {
-  state.sessionLang = code;
-  if ($("globalLangSelect")) $("globalLangSelect").value = code;
-  updateSpeakerBadge(code);
+  stopAudio();
+  state.preferred = state.sessionLang = code;
+  write("panna_language", code);
+  $("globalLangSelect").value = code;
   renderScriptRibbon();
   if (state.act === "read" && state.analysisBase) translateAnalysisTo(code);
-  if (state.act === "mirror" && state.cardResultBase) {
-    if ($("cardLangSelect")) $("cardLangSelect").value = code;
-    switchCardLang(code);
+  if (state.act === "mirror" && state.cardResultBase) switchCardLang(code);
+  if (state.act === "recall") {
+    cancelJob("translate");
+    $("recallPromptBanner").textContent = getLangInfo(code).prompt || SCRIPT_PREVIEW_LINES[code];
   }
 }
 
-let previewStopTimer = null;
-async function playScriptPreview() {
-  const audio = $("scriptPreviewAudio");
-  const btn = $("scriptPreviewBtn");
-  if (!audio) return;
-  const lang = RIBBON_CODES.includes(state.sessionLang) || state.sessionLang === "en-IN" ? state.sessionLang : "en-IN";
-  const text = SCRIPT_PREVIEW_LINES[lang] || SCRIPT_PREVIEW_LINES["en-IN"];
-  clearTimeout(previewStopTimer);
-  if (!audio.paused) {
-    audio.pause();
-    btn?.classList.remove("playing");
+let previewStopTimer;
+async function playText(text, language, playerId, button) {
+  const audio = $(playerId);
+  const wasPlaying = !audio.paused;
+  stopAudio();
+  if (wasPlaying) {
+    if (playerId === "cardAudioPlayer") $("cardAudioMeta").textContent = "Play again";
     return;
   }
-  btn?.classList.add("loading");
+  const signal = begin("audio");
+  button.disabled = true;
+  button.classList.add("loading");
+  const isCard = playerId === "cardAudioPlayer";
+  if (isCard) $("cardAudioMeta").textContent = "Preparing your recap…";
   try {
-    const data = await apiPost("/api/tts", { text, language: lang });
-    audio.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
+    const data = await apiPost("/api/tts", { text, language }, signal);
+    signal.throwIfAborted();
+    audio.src = "data:" + (data.mimeType || "audio/wav") + ";base64," + data.audioBase64;
+    if (playerId === "readAudioPlayer") {
+      $("readAudioWrap").hidden = false;
+      $("readAudioMeta").textContent = getLangInfo(language).nativeName;
+    }
+    recordMetric("Listen", data.model, data.latencyMs, language);
     await audio.play();
-    btn?.classList.remove("loading");
-    btn?.classList.add("playing");
-    previewStopTimer = setTimeout(() => {
-      audio.pause();
-      btn?.classList.remove("playing");
-    }, 3000);
+    if (signal.aborted) return;
+    button.classList.add("playing");
+    if (isCard) {
+      setMissedPulse(true);
+      $("cardAudioMeta").textContent = "Playing · " + getLangInfo(language).nativeName;
+    }
+    if (playerId === "scriptPreviewAudio") previewStopTimer = setTimeout(stopAudio, 3000);
     audio.onended = () => {
-      clearTimeout(previewStopTimer);
-      btn?.classList.remove("playing");
+      if (isCard) $("cardAudioMeta").textContent = "Play again";
+      stopAudio();
     };
-    recordMetric("Voice preview", data.model || "bulbul:v4-flash", data.latencyMs || 0, `${lang}${data.cached ? " cache hit" : ""}`);
   } catch (err) {
-    btn?.classList.remove("loading");
-    showToast(err.message, true);
+    if (!signal.aborted) {
+      if (isCard) $("cardAudioMeta").textContent = "Could not play. Try again.";
+      showToast(err.message, true);
+    }
+  } finally {
+    if (!signal.aborted) {
+      button.disabled = false;
+      button.classList.remove("loading");
+    }
   }
 }
 
-// ---------- Book Spine Rail & Passage Loading ----------
 function renderSpineRail() {
   const rail = $("spineRail");
   if (!rail) return;
@@ -700,11 +709,11 @@ function renderSpineRail() {
   list.forEach((p, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.role = "option";
+    btn.lang = p.language;
     const colorClass = SPINE_COLORS[state.passages.indexOf(p) % SPINE_COLORS.length] || SPINE_COLORS[idx % SPINE_COLORS.length];
     const isActive = state.currentPassage?.id === p.id;
     btn.className = `book-spine ${colorClass}${isActive ? " active" : ""}`;
-    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    btn.setAttribute("aria-pressed", String(isActive));
 
     const lang = document.createElement("span");
     lang.className = "spine-lang";
@@ -718,112 +727,99 @@ function renderSpineRail() {
     author.className = "spine-author";
     author.textContent = p.author;
 
-    btn.append(lang, title, author);
-    btn.addEventListener("click", () => openLibraryPassage(p.id));
+    const art = document.createElement("span");
+    art.className = "cover-art";
+    art.setAttribute("aria-hidden", "true");
+    const detail = document.createElement("span");
+    detail.className = "spine-detail";
+    const last = getShelf().history.find(h => h.passageId === p.id);
+    detail.textContent = p.readMinutes + " min" + (last ? " · " + last.percent + "% recall" : "");
+    btn.append(lang, art, title, author, detail);
+    btn.addEventListener("click", () => loadPassageOntoDesk(p));
     rail.append(btn);
   });
 }
 
-async function openLibraryPassage(id) {
-  try {
-    const res = await fetch(`/api/passages/${encodeURIComponent(id)}`);
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || "Could not load passage");
-    loadPassageOntoDesk(data.passage);
-  } catch (err) {
-    showToast(err.message, true);
+
+function loadPassageOntoDesk(passage, demo = false) {
+  state.demo = demo;
+  state.demoRetry = false;
+  state.comparison = null;
+  state.reviewPoints = null;
+  state.analysisLang = passage.language;
+  state.example = false;
+  state.currentPassage = passage;
+  state.analysis = null;
+  state.analysisBase = null;
+  state.cardResult = null;
+  state.cardResultBase = null;
+
+  state.sessionLang = demo ? "en-IN" : state.preferred || passage.language;
+  $("readText").lang = $("recallMirrorBody").lang = passage.language;
+  state.cardLang = state.sessionLang;
+
+
+  if ($("globalLangSelect") && state.languages.some((l) => l.code === state.sessionLang)) {
+    $("globalLangSelect").value = state.sessionLang;
   }
+  if ($("cardLangSelect") && state.languages.some((l) => l.code === state.cardLang)) {
+    $("cardLangSelect").value = state.cardLang;
+  }
+  updateSpeakerBadge(state.cardLang);
+  renderScriptRibbon();
+
+  const idx = state.passages.findIndex((p) => p.id === passage.id);
+  const folioNum = idx >= 0 ? String(idx + 1).padStart(2, "0") : "EX";
+  $("folioStamp").textContent = `FOLIO ${folioNum}`;
+  $("readCategoryTag").textContent = passage.category || "Selected Page";
+  $("readLangTag").textContent = getLangInfo(passage.language).nativeName;
+  $("readTimeMeta").textContent = `~${passage.readMinutes || 1} min read`;
+  $("ribbonText").textContent = getShortLang(passage.language);
+  $("readTitle").textContent = passage.title;
+  $("readAuthor").textContent = `${passage.author || "Public-domain edition"}${passage.year ? ` (${passage.year})` : ""}`;
+
+  const textEl = $("readText");
+  textEl.textContent = passage.text;
+  const isIndic = INDIC_SCRIPT_RE.test(passage.text);
+  textEl.classList.toggle("indic-script", isIndic);
+  textEl.classList.toggle("drop-cap", !isIndic);
+
+
+  $("readSource").textContent = passage.source;
+  $("recallTranscript").value = "";
+  $("readAudioWrap").hidden = true;
+  $("sttMeta").textContent = "";
+  setAct("read");
 }
 
-function loadPassageOntoDesk(passage) {
-  const surface = $("pageSurface");
-  const isSwap = Boolean(state.currentPassage && state.currentPassage.id !== passage.id);
-
-  const apply = () => {
-    state.currentPassage = passage;
-    state.analysis = null;
-    state.analysisBase = null;
-    state.cardResult = null;
-    state.cardResultBase = null;
-    state.cardIsSample = false;
-    state.sessionLang = passage.language || "en-IN";
-    state.cardLang = state.sessionLang;
-    state.lastTtsKey = null;
-
-    if ($("globalLangSelect") && state.languages.some((l) => l.code === state.sessionLang)) {
-      $("globalLangSelect").value = state.sessionLang;
-    }
-    if ($("cardLangSelect") && state.languages.some((l) => l.code === state.cardLang)) {
-      $("cardLangSelect").value = state.cardLang;
-    }
-    updateSpeakerBadge(state.cardLang);
-    renderScriptRibbon();
-
-    const idx = state.passages.findIndex((p) => p.id === passage.id);
-    const folioNum = idx >= 0 ? String(idx + 1).padStart(2, "0") : "EX";
-    $("folioStamp").textContent = `FOLIO ${folioNum}`;
-    $("readCategoryTag").textContent = passage.category || "Selected Page";
-    $("readLangTag").textContent = getLangInfo(passage.language).nativeName;
-    $("readTimeMeta").textContent = `~${passage.readMinutes || 1} min read`;
-    $("ribbonText").textContent = getShortLang(passage.language);
-    $("readTitle").textContent = passage.title;
-    $("readAuthor").textContent = `${passage.author || "Public-domain edition"}${passage.year ? ` (${passage.year})` : ""}`;
-
-    const textEl = $("readText");
-    textEl.textContent = passage.text;
-    const isIndic = INDIC_SCRIPT_RE.test(passage.text);
-    textEl.classList.toggle("indic-script", isIndic);
-    textEl.classList.toggle("drop-cap", !isIndic);
-
-    $("readSource").textContent = passage.source || "Reader-supplied text. Processed privately in memory.";
-    $("recallTranscript").value = "";
-    $("sttMeta").textContent = "";
-    $("readAudioWrap").hidden = true;
-    $("prepareBtn").textContent = "Listen & prep gist";
-    $("recallPromptBanner").textContent = "The page is veiled. Explain the key ideas back in your own voice, in English, Hindi, Hinglish, or any of 10 Indian languages.";
-
-    stopCardAudio();
-    renderSpineRail();
-    setAct("read");
-  };
-
-  if (isSwap && surface && !prefersReducedMotion()) {
-    surface.classList.add("switching");
-    setTimeout(() => {
-      apply();
-      surface.classList.remove("switching");
-    }, 180);
-  } else {
-    apply();
-  }
+async function analyse(signal) {
+  if (state.analysisBase) return state.analysisBase;
+  const { text, title, language } = state.currentPassage;
+  const result = await apiPost("/api/analyze", { text, title, language }, signal);
+  signal.throwIfAborted();
+  state.analysisBase = state.analysis = result;
+  state.analysisLang = language;
+  recordMetric("Key points", result.model, result.cached ? 0 : result.latencyMs, result.cached ? "cached" : language);
+  return result;
 }
 
-// ---------- Act I: Prepare Gist & Listen ----------
 async function handlePrepare() {
-  if (!state.currentPassage) return;
+  const signal = begin("prepare");
   const btn = $("prepareBtn");
   btn.disabled = true;
-  btn.textContent = "Preparing gist...";
+  btn.textContent = "Preparing…";
   try {
-    const data = await apiPost("/api/analyze", {
-      text: state.currentPassage.text,
-      title: state.currentPassage.title,
-      language: state.currentPassage.language
-    });
-    state.analysisBase = data;
-    state.analysis = data;
-    state.sessionLang = $("globalLangSelect").value || state.currentPassage.language;
-    renderAnalysis();
-    recordMetric("Prepare gist", data.model || "sarvam-105b", data.latencyMs || 0, data.cached ? "cache hit" : `${data.keyPoints.length} key points`);
-    if (state.sessionLang !== state.currentPassage.language) {
-      await translateAnalysisTo(state.sessionLang);
-    }
-    showToast(data.cached ? "Loaded gist from local cache." : "Gist ready. Close page when you want to speak.");
+    await analyse(signal);
+    signal.throwIfAborted();
+    await translateAnalysisTo(state.sessionLang);
+    if (!signal.aborted) $("analysisReady").scrollIntoView({ block: "nearest" });
   } catch (err) {
-    showToast(err.message, true);
+    if (!signal.aborted) showToast(err.message, true, 6000);
   } finally {
-    btn.disabled = false;
-    btn.textContent = state.analysisBase ? "Refresh gist" : "Listen & prep gist";
+    if (!signal.aborted) {
+      btn.disabled = false;
+      btn.textContent = state.analysisBase ? "Show summary" : "Prepare a summary";
+    }
   }
 }
 
@@ -855,55 +851,29 @@ function renderAnalysis() {
   $("recallPromptBanner").textContent = a.recallPrompt || $("recallPromptBanner").textContent;
 }
 
-async function translateAnalysisTo(targetLang) {
-  if (!state.analysisBase) return;
-  if (targetLang === state.currentPassage.language) {
-    state.sessionLang = targetLang;
-    state.analysis = state.analysisBase;
-    renderAnalysis();
-    return;
-  }
+
+async function translateAnalysisTo(target) {
+  const signal = begin("translate");
+  const base = state.analysisBase;
+  const source = state.currentPassage.language;
+  state.analysis = base;
+  state.analysisLang = source;
+  renderAnalysis();
+  if (target === source) return;
   try {
-    const data = await apiPost("/api/translate", {
-      sourceLanguage: state.currentPassage.language,
-      targetLanguage: targetLang,
-      items: [state.analysisBase.summary, state.analysisBase.recallPrompt]
-    });
-    state.sessionLang = targetLang;
-    state.analysis = {
-      ...state.analysisBase,
-      summary: data.translated[0] || state.analysisBase.summary,
-      recallPrompt: data.translated[1] || state.analysisBase.recallPrompt
-    };
+    const result = await apiPost("/api/translate", {
+      sourceLanguage: source, targetLanguage: target, items: [base.summary, base.recallPrompt]
+    }, signal);
+    signal.throwIfAborted();
+    state.analysis = { ...base, summary: result.translated[0], recallPrompt: result.translated[1] };
+    state.analysisLang = target;
     renderAnalysis();
-    recordMetric("Translate gist", data.model || "mayura:v1", data.latencyMs || 0, targetLang);
-  } catch (err) {
-    showToast(err.message, true);
+    recordMetric("Translate summary", result.model, result.latencyMs, target);
+  } catch (e) {
+    if (!signal.aborted) showToast("Showing the original summary. " + e.message, true);
   }
 }
 
-async function playInlineTts(text, language, triggerBtn) {
-  if (!text) return;
-  const orig = triggerBtn.textContent;
-  triggerBtn.disabled = true;
-  triggerBtn.textContent = "Synthesizing...";
-  try {
-    const data = await apiPost("/api/tts", { text, language });
-    const player = $("readAudioPlayer");
-    player.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
-    $("readAudioWrap").hidden = false;
-    $("readAudioMeta").textContent = `${data.model} (${data.speaker})${data.cached ? " - cached" : ` - ${data.latencyMs} ms`}`;
-    recordMetric("TTS", data.model || "bulbul:v4-flash", data.latencyMs || 0, data.cached ? "cache hit" : data.speaker);
-    await player.play().catch(() => {});
-  } catch (err) {
-    showToast(err.message, true);
-  } finally {
-    triggerBtn.disabled = false;
-    triggerBtn.textContent = orig;
-  }
-}
-
-// ---------- Act II: 60fps Organic Voice Ink-Orb ----------
 class VoiceOrb {
   constructor(canvas) {
     this.canvas = canvas;
@@ -1011,7 +981,7 @@ class VoiceOrb {
       ctx.arc(cx, cy, rp.r, 0, Math.PI * 2);
       ctx.strokeStyle = isRecording
         ? `rgba(233, 108, 47, ${rp.alpha.toFixed(3)})`
-        : `rgba(49, 51, 163, ${(rp.alpha * 0.7).toFixed(3)})`;
+        : `rgba(26, 87, 78, ${(rp.alpha * 0.7).toFixed(3)})`;
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
@@ -1024,7 +994,7 @@ class VoiceOrb {
       baseR + 10,
       3.5 + this.level * 9,
       3, 5, 0,
-      isDark ? "rgba(140, 146, 255, 0.20)" : "rgba(49, 51, 163, 0.15)"
+      isDark ? "rgba(115, 204, 179, 0.20)" : "rgba(26, 87, 78, 0.15)"
     );
     this.drawOrganicBlob(
       cx, cy,
@@ -1038,258 +1008,179 @@ class VoiceOrb {
       baseR - 1,
       2.5 + this.level * 6,
       5, 2, 3.8,
-      isRecording ? "rgba(233, 108, 47, 0.36)" : (isDark ? "rgba(233, 108, 47, 0.22)" : "rgba(49, 51, 163, 0.18)")
+      isRecording ? "rgba(233, 108, 47, 0.36)" : (isDark ? "rgba(233, 108, 47, 0.22)" : "rgba(26, 87, 78, 0.18)")
     );
   }
 }
 
 const voiceOrb = new VoiceOrb($("voiceOrbCanvas"));
 
-async function toggleRecording() {
-  const btn = $("recordBtn");
-  const label = $("recordBtnLabel");
+function dropClip() {
+  const player = $("playback");
+  player.pause();
+  if (player.src) URL.revokeObjectURL(player.src);
+  player.removeAttribute("src");
+  $("clip").hidden = true;
+}
 
-  if (!state.recorder || !state.recorder.recording) {
-    state.recorder = new WavRecorder({
-      maxSeconds: 30,
-      onLevel: (lvl) => voiceOrb.setLevel(lvl),
-      onMaxReached: () => {
-        if (state.recorder?.recording) toggleRecording();
-      }
-    });
-    try {
-      await state.recorder.start();
-      btn.classList.add("recording");
-      btn.setAttribute("aria-label", "Stop recording");
-      label.textContent = "Listening... tap orb to stop";
-      state.recordStartedAt = Date.now();
-      clearInterval(state.recordInterval);
-      state.recordInterval = setInterval(() => {
-        const secs = Math.floor((Date.now() - state.recordStartedAt) / 1000);
-        $("recordTimer").textContent = `00:${String(secs).padStart(2, "0")}`;
-      }, 250);
-    } catch {
-      showToast("Microphone unavailable. Type your recall below or insert the Hinglish sample.", true, 4500);
-    }
-    return;
-  }
-
+function idleRecorder() {
   clearInterval(state.recordInterval);
-  btn.classList.remove("recording");
-  btn.setAttribute("aria-label", "Start speaking your recall");
-  label.textContent = "Transcribing with Saaras v4...";
-  voiceOrb.setLevel(0);
-
-  const wavBlob = await state.recorder.stop();
-  if (!wavBlob) {
-    label.textContent = "Tap orb to speak";
-    return;
-  }
-
-  try {
-    const audioBase64 = await blobToBase64(wavBlob);
-    const data = await apiPost("/api/transcribe", {
-      audioBase64,
-      language: $("globalLangSelect").value || "en-IN",
-      keyterms: state.analysisBase?.keyterms || []
-    });
-    $("recallTranscript").value = data.transcript || "";
-    $("sttMeta").textContent = `saaras:v4 (${data.languageCode || "auto"}) - ${data.latencyMs} ms, ${data.keytermsCount || 0} keyterms`;
-    recordMetric("Transcribe", data.model || "saaras:v4", data.latencyMs || 0, data.languageCode || "codemix");
-    showToast("Transcript ready. Check your recall with Sarvam Prism.");
-  } catch (err) {
-    showToast(err.message, true);
-  } finally {
-    label.textContent = "Tap orb to speak";
-  }
+  $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = false;
+  $("cancelRecording").hidden = true;
+  $("recordBtn").classList.remove("recording");
+  $("recordBtn").setAttribute("aria-label", "Start speaking your recall");
+  $("recordBtnLabel").textContent = $("clip").hidden ? "Tap to speak" : "Tap to record again";
+  $("recordTimer").textContent = "0:30";
+  $("recordHint").textContent = "Up to 30 seconds. Audio goes to Sarvam for transcription.";
+  $("countdown").style.removeProperty("--sweep");
+  state.recorder = null;
 }
 
-// ---------- Act III: Prism Recall Scoring & Instant Honest Preview ----------
-async function handleScore() {
-  const transcript = $("recallTranscript").value.trim();
-  if (transcript.length < 8) {
-    showToast("Speak or type at least a short sentence about what you remember.", true);
-    return;
-  }
-  const btn = $("scoreBtn");
-  btn.disabled = true;
-  const origHtml = btn.innerHTML;
-  btn.textContent = "Scoring with Sarvam Prism...";
-
-  try {
-    if (!state.analysisBase) {
-      const a = await apiPost("/api/analyze", {
-        text: state.currentPassage.text,
-        title: state.currentPassage.title,
-        language: state.currentPassage.language
-      });
-      state.analysisBase = a;
-      state.analysis = a;
-      recordMetric("Prepare gist", a.model || "sarvam-105b", a.latencyMs || 0, a.cached ? "cache hit" : `${a.keyPoints.length} key points`);
-    }
-
-    const deck = loadJson(STORAGE_KEY_DECK, []);
-    const keyPointsWithPrev = state.analysisBase.keyPoints.map((kp) => {
-      const prev = deck.find((c) => c.cardId === `${state.currentPassage.id}:${kp.id}`);
-      return prev
-        ? { ...kp, prevSchedule: { reps: prev.reps, intervalDays: prev.intervalDays, ease: prev.ease } }
-        : kp;
-    });
-
-    const data = await apiPost("/api/recall/score", {
-      text: state.currentPassage.text,
-      transcript,
-      keyPoints: keyPointsWithPrev,
-      language: state.currentPassage.language,
-      includeFollowUp: true
-    });
-
-    state.cardIsSample = false;
-    state.cardResultBase = { ...data, transcript };
-    state.cardResult = { ...data, transcript };
-    state.cardLang = state.currentPassage.language;
-    state.lastTtsKey = null;
-    if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
-    updateSpeakerBadge(state.cardLang);
-
-    saveSessionToLocal(data);
-    renderRecallCard();
-    recordMetric("Recall score", data.model || "sarvam-prism", data.latencyMs || 0, `${data.summary.overallPercent}% expected`);
-    if (data.followUp?.latencyMs) {
-      recordMetric("Socratic marginalia", data.followUp.model || "sarvam-105b-conversations", data.followUp.latencyMs, "targeted gap");
-    }
-    setAct("mirror");
-  } catch (err) {
-    showToast(err.message, true);
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = origHtml;
-  }
+function resetRecorder() {
+  cancelJob("record");
+  state.recorder?.cancel();
+  dropClip();
+  idleRecorder();
 }
 
-function buildSampleMirror(passage) {
-  const isHi = passage.language?.startsWith("hi");
-  const rawSents = (passage.text || "")
-    .split(/(?<=[.!?।;:])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (passage.id === "en-gitanjali-35" && rawSents.length >= 4) {
-    return {
-      isSample: true,
-      model: "sarvam-prism",
-      latencyMs: 348,
-      escalatedCount: 1,
-      usage: { input_tokens: 184, output_tokens: 0 },
-      transcript: "I remember Tagore writes about a fearless mind, free knowledge, and not dividing the world with narrow walls. Something about truth too, but I forgot the desert sand metaphor.",
-      summary: { overallPercent: 64, grade: "solid", recalledCount: 2, partialCount: 1, missedCount: 1, total: 4 },
-      sentenceMap: rawSents.map((text, idx) => {
-        if (idx <= 1) return { text, verdict: "recalled", keyPointIds: ["kp_1"] };
-        if (idx === 2) return { text, verdict: "recalled", keyPointIds: ["kp_2"] };
-        if (idx === 3 || idx === 4) return { text, verdict: "partial", keyPointIds: ["kp_3"] };
-        return { text, verdict: "missed", keyPointIds: ["kp_4"] };
-      }),
-      followUp: {
-        encouragement: "You nailed the opening vision of fearless inquiry and a borderless world.",
-        followUpQuestion: "What vivid image does Tagore use for dead habit swallowing reason?",
-        rereadTip: "Tap the red line on the page, or press play above to hear only what you missed."
-      },
-      items: [
-        {
-          id: "kp_1",
-          point: "A country where the mind is fearless and knowledge is free.",
-          evidence: "Where the mind is without fear and the head is held high; where knowledge is free;",
-          evaluation: { verdict: "recalled", score: 1.88, percent: 94, topProb: 0.91, uncertain: false, probabilities: { missed: 0.02, partial: 0.07, recalled: 0.91 } },
-          nextReview: { dueAt: new Date(Date.now() + 7 * 86400000).toISOString() }
-        },
-        {
-          id: "kp_2",
-          point: "The world must not be divided by narrow domestic walls.",
-          evidence: "where the world has not been broken up into fragments by narrow domestic walls;",
-          evaluation: { verdict: "recalled", score: 1.76, percent: 88, topProb: 0.84, uncertain: false, probabilities: { missed: 0.03, partial: 0.13, recalled: 0.84 } },
-          nextReview: { dueAt: new Date(Date.now() + 3 * 86400000).toISOString() }
-        },
-        {
-          id: "kp_3",
-          point: "Words grounded in truth paired with tireless striving toward perfection.",
-          evidence: "where words come out from the depth of truth; where tireless striving stretches its arms towards perfection;",
-          gradedBy: "105b-escalated", evaluation: { verdict: "partial", prismVerdict: "partial", score: 0.96, percent: 48, topProb: 0.58, uncertain: true, probabilities: { missed: 0.23, partial: 0.58, recalled: 0.19 } },
-          nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
-        },
-        {
-          id: "kp_4",
-          point: "Reason must not lose itself in the dreary desert sand of dead habit.",
-          evidence: "where the clear stream of reason has not lost its way into the dreary desert sand of dead habit;",
-          evaluation: { verdict: "missed", score: 0.14, percent: 7, topProb: 0.89, uncertain: false, probabilities: { missed: 0.89, partial: 0.08, recalled: 0.03 } },
-          nextReview: { dueAt: new Date(Date.now() + 3600000).toISOString() }
-        }
-      ]
-    };
-  }
-
-  const pick = (i) => rawSents[Math.min(i, Math.max(0, rawSents.length - 1))] || passage.text.slice(0, 90);
-  const sMap = rawSents.map((text, idx) => {
-    const mod = idx % 3;
-    if (mod === 0) return { text, verdict: "recalled", keyPointIds: ["kp_1"] };
-    if (mod === 1) return { text, verdict: "partial", keyPointIds: ["kp_2"] };
-    return { text, verdict: "missed", keyPointIds: ["kp_3"] };
+async function startRecording() {
+  if (state.recorder || state.act !== "recall" || state.demo || $("scoreBtn").disabled) return;
+  stopAudio();
+  dropClip();
+  const signal = begin("record");
+  const recorder = new WavRecorder({
+    maxSeconds: 30, onLevel: level => voiceOrb.setLevel(level),
+    onMaxReached: () => { if (!signal.aborted) finishRecording(); }
   });
-
-  return {
-    isSample: true,
-    model: "sarvam-prism",
-    latencyMs: 351,
-    escalatedCount: 1,
-    usage: { input_tokens: 172, output_tokens: 0 },
-    transcript: isHi
-      ? "Mujhe pehla hissa yaad hai, lekin beech ka detail aur aakhri conclusion thoda fuzzy reh gaya."
-      : "I remember the opening idea clearly, though the middle detail and final image slipped my mind.",
-    summary: { overallPercent: 56, grade: "solid", recalledCount: 1, partialCount: 1, missedCount: 1, total: 3 },
-    sentenceMap: sMap,
-    followUp: {
-      encouragement: isHi ? "शुरुआती मुख्य विचार आपने बिल्कुल सही पकड़ा।" : "Good anchor on the opening idea.",
-      followUpQuestion: isHi
-        ? "लेख के अंत में कौन सा मुख्य संदेश छूट गया?"
-        : "Which detail in the closing line shifts the meaning of the page?",
-      rereadTip: "This is a clearly labeled sample preview. Run Blind Recall for a live Prism score."
-    },
-    items: [
-      {
-        id: "kp_1",
-        point: isHi ? "पाठ का शुरुआती मुख्य संदर्भ और विचार।" : "Opening framing and central claim of the page.",
-        evidence: pick(0),
-        evaluation: { verdict: "recalled", score: 1.82, percent: 91, topProb: 0.88, uncertain: false, probabilities: { missed: 0.03, partial: 0.09, recalled: 0.88 } },
-        nextReview: { dueAt: new Date(Date.now() + 7 * 86400000).toISOString() }
-      },
-      {
-        id: "kp_2",
-        point: isHi ? "बीच का सहायक तर्क या उदाहरण।" : "Supporting contrast or turning detail mid-passage.",
-        evidence: pick(1),
-        gradedBy: "105b-escalated",
-        evaluation: { verdict: "partial", prismVerdict: "partial", score: 0.98, percent: 49, topProb: 0.59, uncertain: true, probabilities: { missed: 0.21, partial: 0.59, recalled: 0.20 } },
-        nextReview: { dueAt: new Date(Date.now() + 86400000).toISOString() }
-      },
-      {
-        id: "kp_3",
-        point: isHi ? "अंतिम निष्कर्ष और मुख्य छवि।" : "Closing takeaway and concluding image.",
-        evidence: pick(rawSents.length - 1),
-        evaluation: { verdict: "missed", score: 0.16, percent: 8, topProb: 0.87, uncertain: false, probabilities: { missed: 0.87, partial: 0.09, recalled: 0.04 } },
-        nextReview: { dueAt: new Date(Date.now() + 3600000).toISOString() }
-      }
-    ]
-  };
+  state.recorder = recorder;
+  state.recordLang = state.sessionLang;
+  $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = true;
+  $("recordBtnLabel").textContent = "Waiting for microphone…";
+  $("cancelRecording").hidden = false;
+  try {
+    await recorder.start();
+    if (signal.aborted) return;
+    $("recordBtn").disabled = false;
+    $("recordBtn").classList.add("recording");
+    $("recordBtn").setAttribute("aria-label", "Stop recording");
+    $("recordBtnLabel").textContent = "Listening · tap to stop";
+    const start = performance.now();
+    state.recordInterval = setInterval(() => {
+      const left = Math.max(0, 30 - (performance.now() - start) / 1000);
+      $("recordTimer").textContent = "0:" + String(Math.ceil(left)).padStart(2, "0");
+      $("countdown").style.setProperty("--sweep", (360 - left * 12) + "deg");
+      if (left <= 5) $("recordHint").textContent = "Finish your thought. Almost there!";
+    }, 100);
+  } catch {
+    if (signal.aborted) return;
+    resetRecorder();
+    $("recallTranscript").focus();
+    showToast("No microphone access. Type your answer, or enable microphone access and try again.", true, 6000);
+  }
 }
 
-function openSamplePreview() {
-  if (!state.currentPassage) return;
-  const sample = buildSampleMirror(state.currentPassage);
-  state.cardIsSample = true;
-  state.cardResultBase = sample;
-  state.cardResult = sample;
-  state.cardLang = state.currentPassage.language || "en-IN";
-  state.lastTtsKey = null;
-  if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
-  updateSpeakerBadge(state.cardLang);
+async function finishRecording() {
+  if (!state.recorder?.recording) return;
+  const signal = jobs.get("record").signal;
+  clearInterval(state.recordInterval);
+  $("recordBtn").disabled = true;
+  $("recordBtn").classList.remove("recording");
+  $("recordBtnLabel").textContent = "Transcribing…";
+  try {
+    const blob = await state.recorder.stop();
+    signal.throwIfAborted();
+    if (!blob || blob.size < 3200) throw new Error("Recording too short. Try again.");
+    $("playback").src = URL.createObjectURL(blob);
+    $("clip").hidden = false;
+    const data = await apiPost("/api/transcribe", {
+      audioBase64: await blobToBase64(blob),
+      languageCode: state.recordLang, keyterms: state.analysisBase?.keyterms || []
+    }, signal);
+    signal.throwIfAborted();
+    if (!data.transcript?.trim()) throw new Error("No words detected. Record again or type below.");
+    $("recallTranscript").value = data.transcript;
+    state.example = false;
+    $("sttMeta").textContent = "Review or edit your transcript before scoring.";
+    recordMetric("Transcribe", data.model, data.latencyMs, data.languageCode);
+  } catch (e) {
+    if (!signal.aborted) showToast(e.message, true, 6000);
+  } finally {
+    if (!signal.aborted) {
+      cancelJob("record");
+      idleRecorder();
+    }
+  }
+}
+
+function enterRecall({ retry = false, add = false } = {}) {
+  if (state.demo) {
+    $("sampleTip").textContent = state.demoRetry
+      ? "Notice the last sentence. Find its connection to the poem."
+      : "Read this example, then compare it with the poem. Nothing is saved.";
+    $("sampleText").textContent = sampleResult(state.demoRetry).transcript;
+  } else if (retry) {
+    $("recallTranscript").value = add ? state.cardResult.transcript + " " : "";
+    if (!add) state.example = false;
+  }
+  $("sttMeta").textContent = "";
+  setAct("recall");
+  if (add) {
+    $("recallPromptBanner").textContent = state.cardResult.followUp.followUpQuestion;
+    $("recallTranscript").focus();
+  }
+}
+
+async function handleScore() {
+  if (state.act !== "recall" || $("scoreBtn").disabled) return;
+  if (state.demo) {
+    const result = sampleResult(state.demoRetry);
+    if (state.demoRetry) {
+      const first = sampleResult().summary.overallPercent;
+      state.comparison = { before: first, delta: result.summary.overallPercent - first, recovered: 1 };
+    }
+    showResult(result);
+    return;
+  }
+  const transcript = $("recallTranscript").value.trim();
+  if (transcript.length < 8) return showToast("Tell me a little more. Try a full sentence.", true);
+  const signal = begin("score");
+  stopAudio();
+  const controls = ["scoreBtn", "recordBtn", "fillSampleBtn", "recallTranscript", "discard"];
+  controls.forEach(id => $(id).disabled = true);
+  const label = $("scoreBtn").querySelector("span");
+  const start = performance.now();
+  try {
+    label.textContent = "Finding key ideas…";
+    const analysis = state.reviewPoints ? { keyPoints: state.reviewPoints } : await analyse(signal);
+    signal.throwIfAborted();
+    const page = state.currentPassage;
+    const { deck } = getShelf();
+    const keyPoints = analysis.keyPoints.map(kp => {
+      const prev = previousCard(deck, page.id, kp);
+      return prev ? { ...kp, prevSchedule: { reps: prev.reps, intervalDays: prev.intervalDays, ease: prev.ease } } : kp;
+    });
+    label.textContent = "Checking your recall…";
+    const data = await apiPost("/api/recall/score", {
+      text: page.text, language: page.language, transcript, keyPoints, includeFollowUp: true
+    }, signal);
+    signal.throwIfAborted();
+    if (!state.example) saveSessionToLocal(data);
+    else state.comparison = null;
+    recordMetric("Check to result", data.model, Math.round(performance.now() - start), "including preparation and follow-up");
+    showResult({ ...data, transcript });
+  } catch (e) {
+    if (!signal.aborted) showToast(e.message, true, 7000);
+  } finally {
+    if (!signal.aborted) {
+      controls.forEach(id => $(id).disabled = false);
+      label.textContent = "Check my recall";
+    }
+  }
+}
+
+function showResult(result) {
+  state.cardResult = state.cardResultBase = result;
+  state.cardLang = state.currentPassage.language;
   renderRecallCard();
   setAct("mirror");
 }
@@ -1308,17 +1199,29 @@ function renderRecallMirror(sentenceMap = []) {
   let sweepIdx = 0;
   for (const s of sentenceMap) {
     const span = document.createElement("span");
+    if (s.keyPointIds?.length) {
+      span.tabIndex = 0;
+      span.setAttribute("role", "button");
+      span.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          span.click();
+        }
+      });
+    }
     span.className = `mirror-sent ${s.verdict}`;
-    span.textContent = s.text + " ";
+    span.textContent = s.text;
     if (s.verdict !== "neutral") {
       span.style.setProperty("--hl-delay", `${sweepIdx * 170}ms`);
       sweepIdx++;
-      span.title = `${s.verdict.toUpperCase()} - click to view Prism probabilities`;
+      span.title = s.verdict + " · Show this idea";
+      span.setAttribute("aria-label", s.verdict + ": " + s.text);
     }
     if (s.keyPointIds?.length > 0) {
       span.addEventListener("click", () => {
         const target = document.getElementById(`kp-card-${s.keyPointIds[0]}`);
         if (target) {
+          target.focus({ preventScroll: true });
           target.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
           target.classList.add("pulse-focus");
           setTimeout(() => target.classList.remove("pulse-focus"), 1500);
@@ -1334,15 +1237,35 @@ function renderRecallCard() {
   if (!r) return;
   const s = r.summary;
 
-  const gradeLabels = {
-    strong: "Strong recall",
-    solid: "Solid recall, mind the amber & red lines",
-    "needs-reread": "Worth a quick reread"
-  };
-  $("cardGradeTag").textContent = gradeLabels[s.grade] || "Recall Mirror";
-  $("cardSampleNote").hidden = !state.cardIsSample;
-  $("mirrorSampleBadge").hidden = !state.cardIsSample;
-
+  const needs = r.items.filter(i => i.evaluation.verdict !== "recalled")
+    .sort((a,b) => a.evaluation.percent - b.evaluation.percent);
+  const focus = needs[0] || r.items[0];
+  $("cardGradeTag").textContent = s.recalledCount === s.total ? "Every idea recalled" :
+    s.recalledCount + " of " + s.total + " ideas recalled";
+  $("cardSampleNote").hidden = !state.demo;
+  $("mirrorSampleBadge").hidden = !state.demo;
+  $("focusLabel").textContent = needs.length ? "REVISIT THIS IDEA" : "A THOUGHT TO KEEP";
+  $("focusPoint").textContent = focus.point;
+  $("focusPoint").lang = state.cardLang;
+  $("cardLangSelect").value = state.cardLang;
+  $("cardLangSelect").hidden = $("missedAudioBar").hidden = $("answerFollowUp").hidden = state.demo;
+  $("playFeedbackBtn").disabled = false;
+  $("cardAudioMeta").textContent = "Listen in " + getLangInfo(state.cardLang).nativeName;
+  $("recapLabel").textContent = needs.length ? "Hear what to revisit" : "Hear the key ideas";
+  $("playFeedbackBtn").setAttribute("aria-label", $("recapLabel").textContent);
+  updateSpeakerBadge(state.cardLang);
+  $("savedState").textContent = state.demo ? "Illustrative scores · No shelf changes" :
+    state.example ? "Example answer · Not saved" :
+    state.saved ? "Saved on this device · Review scheduled" : "Could not save. Check browser storage.";
+  $("retryRecallBtn").textContent = state.demo ? state.demoRetry ? "Read for myself" : "See the second attempt" : "Try again";
+  $("saveShelfBtn").hidden = state.demo;
+  const diff = state.comparison;
+  $("comparison").hidden = !diff;
+  if (diff) {
+    $("comparison").textContent = diff.before + "% → " + s.overallPercent + "% · " +
+      (diff.delta > 0 ? "+" : "") + diff.delta + " points" +
+      (diff.recovered ? " · " + diff.recovered + (diff.recovered === 1 ? " idea recovered" : " ideas recovered") : "");
+  }
   $("scorePercent").textContent = `${s.overallPercent}%`;
   const ring = $("scoreRingFill");
   const circumference = 232.48;
@@ -1360,12 +1283,12 @@ function renderRecallCard() {
   $("countPartial").textContent = String(s.partialCount);
   $("countMissed").textContent = String(s.missedCount);
   const escalated = Number(r.escalatedCount || 0);
-  $("cardLatencyMeta").textContent = state.cardIsSample
-    ? `Sample preview shape | hybrid router: Prism first, ${escalated} unsure line re-checked by 105B`
+  $("cardLatencyMeta").textContent = state.demo
+    ? "Scripted example with illustrative Prism probabilities. No live evaluation or recheck was run."
     : `hybrid router | sarvam-prism: ${r.prismLatencyMs ?? r.latencyMs ?? 0} ms${escalated ? ` + 105B re-grade: ${r.escalationLatencyMs || 0} ms` : ""} | ${escalated} of ${r.items.length} lines escalated (topProb < 0.65)`;
 
   stopCardAudio();
-  renderRecallMirror(r.sentenceMap);
+  renderRecallMirror(r.highlights || r.sentenceMap);
 
   if (r.followUp && (r.followUp.followUpQuestion || r.followUp.encouragement)) {
     $("followUpPanel").hidden = false;
@@ -1386,9 +1309,10 @@ function renderRecallCard() {
     const pP = Math.round((ev.probabilities.partial || 0) * 100);
     const pR = Math.round((ev.probabilities.recalled || 0) * 100);
     const topProb = Number(ev.topProb ?? ev.confidence ?? Math.max(ev.probabilities.missed, ev.probabilities.partial, ev.probabilities.recalled));
-    const uncertain = Boolean(ev.uncertain || topProb < 0.65);
+    const uncertain = !state.demo && Boolean(ev.uncertain || topProb < 0.65);
 
     const card = document.createElement("div");
+    card.tabIndex = -1;
     card.id = `kp-card-${item.id}`;
     card.className = `kp-card ${ev.verdict}`;
 
@@ -1420,6 +1344,7 @@ function renderRecallCard() {
 
     const point = document.createElement("p");
     point.className = "kp-point";
+    point.lang = state.cardLang;
     point.textContent = item.point;
 
     const evidence = document.createElement("blockquote");
@@ -1446,7 +1371,11 @@ function renderRecallCard() {
 
     card.append(head, point);
     if (item.evidence) card.append(evidence);
-    card.append(bar, legend);
+    const detail = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Scoring details";
+    detail.append(summary, bar, legend);
+    card.append(detail);
     list.append(card);
   }
 
@@ -1461,55 +1390,49 @@ function renderRecallCard() {
   $("cardTranscriptText").textContent = r.transcript;
 }
 
-async function switchCardLang(targetLang) {
-  updateSpeakerBadge(targetLang);
-  if (!state.cardResultBase || targetLang === state.cardLang) return;
-  state.lastTtsKey = null;
 
-  if (targetLang === state.currentPassage.language) {
-    state.cardLang = targetLang;
-    state.cardResult = state.cardResultBase;
+async function switchCardLang(targetLang) {
+  const signal = begin("translate");
+  const base = state.cardResultBase;
+  const source = state.currentPassage.language;
+  $("cardLangSelect").value = targetLang;
+  if (targetLang === state.cardLang) {
+    $("playFeedbackBtn").disabled = false;
+    $("cardAudioMeta").textContent = "Listen in " + getLangInfo(targetLang).nativeName;
+    return;
+  }
+  if (targetLang === source) {
+    state.cardLang = source;
+    state.cardResult = base;
     renderRecallCard();
     return;
   }
-
+  $("playFeedbackBtn").disabled = true;
+  $("cardAudioMeta").textContent = "Translating to " + getLangInfo(targetLang).nativeName + "…";
   try {
-    showToast(`Translating feedback to ${getLangInfo(targetLang).name} via Mayura v1...`);
-    const base = state.cardResultBase;
-    const texts = [
-      ...base.items.map((i) => i.point),
-      base.followUp?.encouragement || "",
-      base.followUp?.followUpQuestion || "",
-      base.followUp?.rereadTip || ""
-    ];
-    const data = await apiPost("/api/translate", {
-      sourceLanguage: state.currentPassage.language,
-      targetLanguage: targetLang,
-      items: texts
-    });
+    const items = base.items.map(i => i.point);
+    if (base.followUp) items.push(base.followUp.encouragement, base.followUp.followUpQuestion, base.followUp.rereadTip);
+    const data = await apiPost("/api/translate", { sourceLanguage: source, targetLanguage: targetLang, items }, signal);
+    signal.throwIfAborted();
     const n = base.items.length;
+    if (data.translated.length !== items.length || data.translated.slice(0,n).some(t => !t)) throw new Error("Incomplete translation");
     state.cardLang = targetLang;
     state.cardResult = {
       ...base,
-      items: base.items.map((item, idx) => ({ ...item, point: data.translated[idx] || item.point })),
-      followUp: base.followUp
-        ? {
-            ...base.followUp,
-            encouragement: data.translated[n] || base.followUp.encouragement,
-            followUpQuestion: data.translated[n + 1] || base.followUp.followUpQuestion,
-            rereadTip: data.translated[n + 2] || base.followUp.rereadTip
-          }
-        : null
+      items: base.items.map((item, idx) => ({ ...item, point: data.translated[idx] })),
+      followUp: base.followUp ? { encouragement: data.translated[n], followUpQuestion: data.translated[n+1], rereadTip: data.translated[n+2] } : null
     };
     renderRecallCard();
-    recordMetric("Translate card", data.model || "mayura:v1", data.latencyMs || 0, targetLang);
-  } catch (err) {
-    if ($("cardLangSelect")) $("cardLangSelect").value = state.cardLang;
-    showToast(err.message, true);
+    recordMetric("Translate feedback", data.model, data.latencyMs, targetLang);
+  } catch (e) {
+    if (signal.aborted) return;
+    $("cardLangSelect").value = state.cardLang;
+    $("playFeedbackBtn").disabled = false;
+    $("cardAudioMeta").textContent = "Listen in " + getLangInfo(state.cardLang).nativeName;
+    showToast("Keeping the current feedback. " + e.message, true);
   }
 }
 
-// ---------- "Hear only what I missed (10s)" Audio Player ----------
 function setMissedPulse(active) {
   document.querySelectorAll(".mirror-sent.missed, .mirror-sent.partial").forEach((el) => {
     el.classList.toggle("audio-pulse", active);
@@ -1529,59 +1452,23 @@ function stopCardAudio() {
   setMissedPulse(false);
 }
 
-async function handleMissedAudioToggle() {
-  const r = state.cardResult;
-  const player = $("cardAudioPlayer");
-  const btn = $("playFeedbackBtn");
-  const meta = $("cardAudioMeta");
-  if (!r || !player || !btn) return;
 
-  if (!player.paused) {
-    player.pause();
-    btn.classList.remove("playing");
-    setMissedPulse(false);
-    return;
-  }
 
-  const missed = r.items.filter((i) => i.evaluation.verdict !== "recalled");
-  const isHi = state.cardLang.startsWith("hi");
-  const concise = missed.slice(0, 2).map((m) => m.point).join(". ").slice(0, 240);
-  const text = missed.length === 0
-    ? (isHi ? "शाबाश! आपने सभी मुख्य बिंदु सही से याद रखे।" : "Great work! You recalled every key point clearly.")
-    : (isHi ? `ये बिंदु दोबारा देखिए: ${concise}` : `Here is what you missed: ${concise}`);
-
-  const ttsKey = `${state.cardLang}|${text}`;
-  if (state.lastTtsKey === ttsKey && player.src) {
-    btn.classList.add("playing");
-    setMissedPulse(true);
-    await player.play().catch(() => {});
-    return;
-  }
-
-  btn.disabled = true;
-  meta.textContent = `Synthesizing ${getLangInfo(state.cardLang).speaker} via Bulbul v4 Flash...`;
-  try {
-    const data = await apiPost("/api/tts", { text, language: state.cardLang });
-    player.src = `data:${data.mimeType || "audio/wav"};base64,${data.audioBase64}`;
-    state.lastTtsKey = ttsKey;
-    updateSpeakerBadge(state.cardLang);
-    $("cardSpeakerBadge").textContent = data.speaker || getLangInfo(state.cardLang).speaker;
-    meta.textContent = `${data.model} - ${data.cached ? "served from cache" : `${data.latencyMs} ms`}`;
-    recordMetric("Missed-only TTS", data.model || "bulbul:v4-flash", data.latencyMs || 0, data.cached ? "cache hit" : data.speaker);
-    btn.classList.add("playing");
-    setMissedPulse(true);
-    await player.play().catch(() => {});
-  } catch (err) {
-    meta.textContent = err.message;
-    showToast(err.message, true);
-  } finally {
-    btn.disabled = false;
-  }
+function cancelUpload() {
+  cancelJob("upload");
+  $("docPreviewWrap").hidden = true;
+  $("docLang").disabled = false;
+  $("docFileInput").value = $("docExtractedText").value = $("docStatus").textContent = "";
 }
 
-// ---------- Document AI Upload (split submit + 5s polling) ----------
 async function handleDocFile(file) {
   if (!file) return;
+  cancelUpload();
+  if (!["application/pdf","image/jpeg","image/png"].includes(file.type)) {
+    showToast("Choose a PDF, JPG or PNG.", true);
+    return;
+  }
+  const signal = begin("upload");
   if (file.size > 8 * 1024 * 1024) {
     showToast("File exceeds 8 MB limit.", true);
     return;
@@ -1590,20 +1477,24 @@ async function handleDocFile(file) {
   status.textContent = `Submitting "${file.name}" to Sarvam Document AI...`;
   try {
     const fileBase64 = await blobToBase64(file);
+    signal.throwIfAborted();
     const language = $("docLang").value;
+    $("docLang").disabled = true;
     const submitted = await apiPost("/api/doc/submit", {
       fileBase64,
       filename: file.name,
       mimeType: file.type || "application/pdf",
       language
-    });
+    }, signal);
     const startMs = Date.now();
     let result = null;
     for (let attempt = 1; attempt <= 14; attempt++) {
-      status.textContent = `Parsing page (job ${submitted.jobId.slice(0, 8)}..., check ${attempt}/14 every 5s)...`;
+      status.textContent = "Reading your scan… " + (attempt * 5) + " of 70 seconds";
       await new Promise((r) => setTimeout(r, 5000));
-      const res = await fetch(`/api/doc/status/${encodeURIComponent(submitted.jobId)}`);
+      signal.throwIfAborted();
+      const res = await fetch(`/api/doc/status/${encodeURIComponent(submitted.jobId)}`, { signal });
       const data = await res.json();
+      signal.throwIfAborted();
       if (!res.ok || !data.ok) throw new Error(data.error || "Document AI polling failed");
       if (data.done) {
         result = data;
@@ -1618,222 +1509,250 @@ async function handleDocFile(file) {
     status.textContent = "Extraction complete. Review below and open on desk.";
     recordMetric("Document AI", result.model || "sarvam-vision-v1", elapsed, `${result.pagesProcessed || 1} page(s)`);
   } catch (err) {
-    status.textContent = "";
-    showToast(err.message, true);
+    if (signal.aborted) return;
+    $("docLang").disabled = false;
+    status.textContent = err.message;
   }
 }
 
 // ---------- Bootstrap & Event Wiring ----------
-async function loadBootstrap() {
-  try {
-    const [langRes, passRes] = await Promise.all([
-      fetch("/api/languages"),
-      fetch("/api/passages")
-    ]);
-    const langData = await langRes.json();
-    const passData = await passRes.json();
-    if (langData.ok && Array.isArray(langData.languages)) {
-      state.languages = langData.languages;
-    }
-    if (passData.ok && Array.isArray(passData.passages)) {
-      state.passages = passData.passages;
-    }
-  } catch {
-    showToast("Could not reach backend API. Reload to retry.", true);
-  }
 
-  populateLanguageSelects();
-  renderSpineRail();
-  renderScriptRibbon();
-  updateShelfStats();
-  loadEvalSummary();
 
-  if (state.passages.length > 0) {
-    await openLibraryPassage(state.passages[0].id);
-  }
+function focusMode(active) {
+  document.body.classList.toggle("focus", active);
+  $("focus").setAttribute("aria-pressed", String(active));
+  $("focus").textContent = active ? "Exit focus" : "Focus";
+}
+
+function setSize(value) {
+  state.size = Math.max(16, Math.min(28, Number(value) || 20));
+  document.body.style.setProperty("--reader-size", state.size + "px");
+  write("panna_size", state.size);
+}
+
+function setSpacing(wide) {
+  document.body.classList.toggle("wide", wide);
+  $("leading").setAttribute("aria-pressed", String(wide));
+  write("panna_spacing", wide);
 }
 
 function applyTheme(dark) {
   document.body.classList.toggle("dark", dark);
-  localStorage.setItem(STORAGE_KEY_THEME, dark ? "dark" : "light");
-  const label = $("themeLabel");
-  if (label) label.textContent = dark ? "Day" : "Lamp";
+  $("themeToggleBtn").setAttribute("aria-pressed", String(dark));
+  write("panna_dark", dark);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  applyTheme(localStorage.getItem(STORAGE_KEY_THEME) === "dark");
-  loadBootstrap();
+function boot() {
+  populateLanguageSelects();
+  state.preferred = read("panna_language", null);
+  if (!state.languages.some(l => l.code === state.preferred)) state.preferred = null;
+  state.sessionLang = state.preferred || "en-IN";
+  $("globalLangSelect").value = state.sessionLang;
+  applyTheme(read("panna_dark", false));
+  setSize(read("panna_size", 20));
+  setSpacing(read("panna_spacing", false));
+  renderSpineRail();
+  updateShelfStats();
+  $("startReading").disabled = $("walkthrough").disabled = false;
+  $("bootStatus").hidden = true;
+  loadEvalSummary();
+  fetch("/api/languages").then(r => r.json()).then(data => {
+    if (data.ok && data.languages?.length) state.languages = data.languages;
+  }).catch(() => { /* Bundled catalogue and sample remain available. */ });
+}
 
-  $("navHomeBtn").addEventListener("click", () => setAct("read"));
-  $("themeToggleBtn").addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
-  $("openShelfBtn").addEventListener("click", (e) => openOverlay("shelfDrawer", e.currentTarget));
-  $("openStackBtn").addEventListener("click", (e) => openOverlay("stackDrawer", e.currentTarget));
-  $("scriptPreviewBtn")?.addEventListener("click", playScriptPreview);
-  $("globalLangSelect").addEventListener("change", (e) => {
-    const lang = e.target.value;
-    state.sessionLang = lang;
-    updateSpeakerBadge(lang);
-    renderScriptRibbon();
-    if (state.act === "read" && state.analysisBase) translateAnalysisTo(lang);
-    if (state.act === "mirror" && state.cardResultBase) {
-      if ($("cardLangSelect")) $("cardLangSelect").value = lang;
-      switchCardLang(lang);
-    }
-  });
+function launchSample() {
+  loadPassageOntoDesk(samplePage, true);
+}
 
-  document.querySelectorAll(".act-step").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.actTarget;
-      if (target === "read") setAct("read");
-      if (target === "recall") setAct("recall");
-      if (target === "mirror") {
-        if (state.cardResult) setAct("mirror");
-        else openSamplePreview();
-      }
-    });
-  });
+function onClick(id, action) {
+  $(id).addEventListener("click", action);
+}
 
-  $("closePageBtn").addEventListener("click", () => setAct("recall"));
-  $("prepareBtn").addEventListener("click", handlePrepare);
-  $("previewMirrorBtn").addEventListener("click", openSamplePreview);
-  $("playSummaryBtn").addEventListener("click", (e) => playInlineTts(state.analysis?.summary, state.sessionLang, e.currentTarget));
-  $("playPromptBtn").addEventListener("click", (e) => playInlineTts(state.analysis?.recallPrompt, state.sessionLang, e.currentTarget));
-
-  $("backToReadBtn").addEventListener("click", () => {
-    if (state.recorder?.recording) toggleRecording();
-    setAct("read");
-  });
-  $("recordBtn").addEventListener("click", toggleRecording);
-  $("recallTranscript").addEventListener("input", () => {
-    state.typingPulse = Math.min(0.45, state.typingPulse + 0.14);
-  });
-  $("recallTranscript").addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      handleScore();
-    }
-  });
-  $("fillSampleBtn").addEventListener("click", () => {
-    const isHi = state.currentPassage?.language?.startsWith("hi");
-    const first = state.analysisBase?.keyPoints?.[0]?.point || (isHi ? "मुख्य विचार" : "a fearless mind and free knowledge");
-    $("recallTranscript").value = isHi
-      ? `Mujhe yaad hai ki main baat yeh thi: ${first}. Baaki points abhi thoda fuzzy hain.`
-      : `I remember ${first}, and not breaking the world into fragments. Baaki closing metaphor abhi fuzzy hai.`;
-    voiceOrb.pulse(0.65);
-  });
-  $("scoreBtn").addEventListener("click", handleScore);
-  $("instantDemoFromRecallBtn").addEventListener("click", openSamplePreview);
-
-  $("cardLangSelect").addEventListener("change", (e) => switchCardLang(e.target.value));
-  $("playFeedbackBtn").addEventListener("click", handleMissedAudioToggle);
-  $("cardAudioPlayer").addEventListener("timeupdate", () => {
-    const p = $("cardAudioPlayer");
-    if (p.duration > 0) {
-      $("audioProgressFill").style.width = `${Math.min(100, (p.currentTime / p.duration) * 100)}%`;
-    }
-  });
-  $("cardAudioPlayer").addEventListener("ended", () => {
-    $("playFeedbackBtn").classList.remove("playing");
-    $("audioProgressFill").style.width = "100%";
-    setMissedPulse(false);
-    setTimeout(() => { $("audioProgressFill").style.width = "0%"; }, 650);
-  });
-  $("retryRecallBtn").addEventListener("click", () => {
-    $("recallTranscript").value = "";
-    stopCardAudio();
-    setAct("recall");
-  });
-  $("saveShelfBtn").addEventListener("click", () => {
-    if (state.cardIsSample) {
-      showToast("Sample preview is not saved to your real shelf. Run Blind Recall to log a session.");
-      return;
-    }
-    updateShelfStats();
-    showToast("Saved to your local Shelf & 1d/3d/7d recheck queue.");
-  });
-  $("newPassageBtn").addEventListener("click", () => {
-    stopCardAudio();
-    setAct("read");
-  });
-
-  document.querySelectorAll(".filter-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll(".filter-chip").forEach((c) => {
-        c.classList.remove("active");
-        c.setAttribute("aria-selected", "false");
-      });
-      chip.classList.add("active");
-      chip.setAttribute("aria-selected", "true");
-      state.filterLang = chip.dataset.filter;
-      renderSpineRail();
-    });
-  });
-
-  $("openPasteModalBtn").addEventListener("click", (e) => openOverlay("pasteModal", e.currentTarget));
-  $("openUploadModalBtn").addEventListener("click", (e) => openOverlay("uploadModal", e.currentTarget));
-
-  $("deckSampleBtn").addEventListener("click", loadSampleShelf);
-  $("clearHistoryBtn").addEventListener("click", clearLocalShelf);
-
-  $("pasteText").addEventListener("input", () => {
-    $("pasteCharCount").textContent = `${$("pasteText").value.length} characters`;
-  });
-  $("pasteForm").addEventListener("submit", (e) => {
+onClick("startReading", () => loadPassageOntoDesk(PASSAGES[0]));
+onClick("walkthrough", launchSample);
+onClick("previewMirrorBtn", launchSample);
+onClick("instantDemoFromRecallBtn", launchSample);
+onClick("resumeBtn", () => {
+  const last = getShelf().history[0];
+  if (last) reopenShelfPassage(last);
+});
+for (const id of ["navHomeBtn","libraryBtn"]) onClick(id, () => setAct("home"));
+onClick("larger", () => setSize(state.size + 2));
+onClick("smaller", () => setSize(state.size - 2));
+onClick("leading", () => setSpacing(!document.body.classList.contains("wide")));
+onClick("focus", () => focusMode(!document.body.classList.contains("focus")));
+onClick("themeToggleBtn", () => applyTheme(!document.body.classList.contains("dark")));
+onClick("reviewsBtn", () => {
+  const due = getShelf().deck.filter(card => Date.parse(card.dueAt) <= Date.now()).sort((a,b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+  if (due.length) reopenShelfPassage(due[0], true);
+  else updateShelfStats();
+});
+for (const id of ["openShelfBtn","saveShelfBtn"]) onClick(id, e => openOverlay("shelfDrawer", e.currentTarget));
+onClick("openStackBtn", e => openOverlay("stackDrawer", e.currentTarget));
+onClick("scriptPreviewBtn", e => playText(SCRIPT_PREVIEW_LINES[state.sessionLang], state.sessionLang, "scriptPreviewAudio", e.currentTarget));
+for (const id of ["globalLangSelect","cardLangSelect"]) $(id).addEventListener("change", e => chooseComfortLanguage(e.target.value));
+document.querySelectorAll(".act-step").forEach(btn => btn.addEventListener("click", () => {
+  const target = btn.dataset.actTarget;
+  if (state.act === target) return;
+  if (target === "recall") enterRecall();
+  else setAct(target);
+}));
+onClick("closePageBtn", () => enterRecall());
+onClick("prepareBtn", handlePrepare);
+onClick("playSummaryBtn", e => playText(state.analysis.summary, state.analysisLang, "readAudioPlayer", e.currentTarget));
+onClick("playPromptBtn", e => playText(state.analysis.recallPrompt, state.analysisLang, "readAudioPlayer", e.currentTarget));
+onClick("backToReadBtn", () => setAct("read"));
+onClick("recordBtn", () => state.recorder?.recording ? finishRecording() : startRecording());
+onClick("cancelRecording", resetRecorder);
+onClick("discard", () => {
+  resetRecorder();
+  $("recallTranscript").value = $("sttMeta").textContent = "";
+});
+window.addEventListener("pagehide", () => {
+  resetRecorder();
+  stopAudio();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state.recorder) resetRecorder();
+});
+$("recallTranscript").addEventListener("input", () => {
+  state.typingPulse = Math.min(0.45, state.typingPulse + 0.14);
+  if (!$("recallTranscript").value) state.example = false;
+});
+$("recallTranscript").addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
     e.preventDefault();
-    const text = $("pasteText").value.trim();
-    if (text.length < 100) {
-      showToast("Please paste at least 100 characters.", true);
-      return;
-    }
-    closeAllOverlays();
-    loadPassageOntoDesk({
-      id: `custom-${Date.now()}`,
-      title: $("pasteTitle").value.trim() || "Pasted Passage",
-      author: "Your reading shelf",
-      language: $("pasteLang").value,
-      category: "Custom Page",
-      readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
-      source: "Pasted text (processed privately; never stored on server).",
-      text
-    });
-  });
+    handleScore();
+  }
+});
+onClick("fillSampleBtn", () => {
+  state.example = true;
+  $("recallTranscript").value = examples[state.currentPassage.id];
+  $("sttMeta").textContent = "Example · Live scoring, no shelf changes. Clear to use your own answer.";
+});
+onClick("scoreBtn", handleScore);
+onClick("playFeedbackBtn", e => {
+  const items = state.cardResult.items;
+  const gaps = items.filter(i => i.evaluation.verdict !== "recalled");
+  const text = (gaps.length ? gaps : items).map(i => i.point).join(" ");
+  playText(text, state.cardLang, "cardAudioPlayer", e.currentTarget);
+});
+$("cardAudioPlayer").addEventListener("timeupdate", e => {
+  const player = e.target;
+  if (player.duration > 0) $("audioProgressFill").style.width = (100 * player.currentTime / player.duration) + "%";
+});
+onClick("retryRecallBtn", () => {
+  if (state.demo && state.demoRetry) return loadPassageOntoDesk(samplePage);
+  if (state.demo) state.demoRetry = true;
+  enterRecall({ retry: true });
+});
+onClick("answerFollowUp", () => enterRecall({ retry: true, add: true }));
+onClick("newPassageBtn", () => setAct("read"));
+onClick("viewSource", () => {
+  $("readTitle").focus({ preventScroll: true });
+  $("bookWrapper").scrollIntoView({ block: "start" });
+});
+onClick("undoClear", () => {
+  if (!undoShelf || getShelf().history.length) return;
+  if (!storeShelf(undoShelf)) return showToast("Could not restore. Check device storage.", true);
+  undoShelf = null;
+  renderDeckView();
+  renderSpineRail();
+  updateShelfStats();
+});
 
-  $("chooseDocBtn").addEventListener("click", () => $("docFileInput").click());
-  $("docFileInput").addEventListener("change", (e) => handleDocFile(e.target.files?.[0]));
-  const dz = $("dropZone");
-  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
-  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-  dz.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dz.classList.remove("dragover");
-    handleDocFile(e.dataTransfer?.files?.[0]);
-  });
-  $("useDocBtn").addEventListener("click", () => {
-    const text = $("docExtractedText").value.trim();
-    if (text.length < 80) {
-      showToast("Extracted text looks too short.", true);
-      return;
-    }
-    closeAllOverlays();
-    loadPassageOntoDesk({
-      id: `scan-${Date.now()}`,
-      title: "Scanned Book Page",
-      author: "Document AI (sarvam-vision-v1)",
-      language: $("docLang").value,
-      category: "Scanned Page",
-      readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
-      source: "Extracted via Sarvam Document AI.",
-      text
+document.querySelectorAll(".filter-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll(".filter-chip").forEach((c) => {
+      c.classList.remove("active");
+      c.setAttribute("aria-pressed", "false");
     });
-  });
-
-  $("drawerScrim").addEventListener("click", closeAllOverlays);
-  document.querySelectorAll("[data-close-drawer], [data-close-modal]").forEach((btn) => {
-    btn.addEventListener("click", closeAllOverlays);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && activeOverlay) {
-      closeAllOverlays();
-    }
+    chip.classList.add("active");
+    chip.setAttribute("aria-pressed", "true");
+    state.filterLang = chip.dataset.filter;
+    renderSpineRail();
   });
 });
+
+$("openPasteModalBtn").addEventListener("click", (e) => openOverlay("pasteModal", e.currentTarget));
+$("openUploadModalBtn").addEventListener("click", (e) => openOverlay("uploadModal", e.currentTarget));
+
+$("deckSampleBtn").addEventListener("click", loadSampleShelf);
+$("clearHistoryBtn").addEventListener("click", clearLocalShelf);
+
+$("pasteText").addEventListener("input", () => {
+  $("pasteCharCount").textContent = `${$("pasteText").value.length} characters`;
+});
+$("pasteForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("pasteText").value.trim();
+  if (text.length < 100 || text.length > 12000) {
+    showToast("Please paste 100 to 12,000 characters.", true);
+    return;
+  }
+  closeAllOverlays();
+  loadPassageOntoDesk({
+    id: `custom-${Date.now()}`,
+    title: $("pasteTitle").value.trim() || "Pasted Passage",
+    author: "Your reading shelf",
+    language: $("pasteLang").value,
+    category: "Custom Page",
+    readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
+    source: "Your page · AI features send text to Sarvam. Scored pages are saved on this device.",
+    text
+  });
+});
+
+$("chooseDocBtn").addEventListener("click", () => $("docFileInput").click());
+$("docFileInput").addEventListener("change", (e) => handleDocFile(e.target.files?.[0]));
+const dz = $("dropZone");
+dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+dz.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dz.classList.remove("dragover");
+  handleDocFile(e.dataTransfer?.files?.[0]);
+});
+$("useDocBtn").addEventListener("click", () => {
+  const text = $("docExtractedText").value.trim();
+  if (text.length < 80 || text.length > 12000) {
+    showToast("Choose between 80 and 12,000 characters from the scan.", true);
+    return;
+  }
+  closeAllOverlays();
+  loadPassageOntoDesk({
+    id: `scan-${Date.now()}`,
+    title: "Scanned Book Page",
+    author: "Document AI (sarvam-vision-v1)",
+    language: $("docLang").value,
+    category: "Scanned Page",
+    readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
+    source: "Extracted via Sarvam Document AI.",
+    text
+  });
+});
+
+$("drawerScrim").addEventListener("click", closeAllOverlays);
+document.querySelectorAll("[data-close-drawer], [data-close-modal]").forEach((btn) => {
+  btn.addEventListener("click", closeAllOverlays);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeOverlay) {
+    closeAllOverlays();
+  }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !activeOverlay) focusMode(false);
+  if (e.key !== "Tab" || !activeOverlay) return;
+  const controls = [...$(activeOverlay.id).querySelectorAll("button,input,textarea,select,a[href],summary")]
+    .filter(el => !el.disabled && el.getClientRects().length);
+  const first = controls[0], last = controls.at(-1);
+  if (e.shiftKey && document.activeElement === first || !e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+});
+
+boot();

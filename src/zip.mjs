@@ -33,6 +33,8 @@ export function unzipBuffers(input) {
   const cdOffset = buf.readUInt32LE(eocdOffset + 16);
   const files = Object.create(null);
 
+  if (totalEntries > 512) throw new Error("Too many document files");
+  let remaining = 32 * 1024 * 1024;
   let pos = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== CD_SIG) {
@@ -62,12 +64,15 @@ export function unzipBuffers(input) {
 
     const raw = buf.subarray(dataStart, dataEnd);
     if (method === 0) {
+      if (raw.length > remaining) throw new Error("Document output is too large");
       files[name] = Buffer.from(raw);
     } else if (method === 8) {
-      files[name] = zlib.inflateRawSync(raw);
+      files[name] = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, remaining) });
     } else {
       throw new Error(`Unsupported ZIP compression method: ${method}`);
     }
+    remaining -= files[name].length;
+    if (remaining < 0) throw new Error("Document output is too large");
   }
   return files;
 }

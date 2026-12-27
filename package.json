@@ -13,7 +13,9 @@
     "smoke:sarvam": "node scripts/smoke-sarvam.mjs",
     "eval:prism": "node scripts/eval-prism.mjs",
     "seed:cache": "node scripts/seed-cache.mjs",
-    "check": "node scripts/check-hygiene.mjs"
+    "check": "node scripts/check-hygiene.mjs",
+    "test:browser": "playwright test"
   },
+  "devDependencies": { "@playwright/test": "1.57.0" },
   "author": "Krrish Kumar"
 }
