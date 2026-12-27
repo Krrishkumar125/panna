@@ -191,3 +191,43 @@ test("closing a scan stops polling and reopens with a clean preview", async ({pa
   await page.click("#useDocBtn");
   await expect(page.locator("#readTitle")).toContainText("Scanned Book Page");
 });
+
+test("bookmark a classic, reload its list and remove the last result on mobile", async ({ page }) => {
+  await page.setViewportSize({width: 320, height: 720});
+  await page.click(".book-pin");
+  await expect(page.locator("#savedCount")).toHaveText("1");
+  await page.click("#listLayout");
+  await page.reload();
+  await page.click("#showSaved");
+  await expect(page.locator(".list-layout .book-spine")).toHaveCount(1);
+  await expect(page.locator(".book-pin")).toHaveAttribute("aria-pressed", "true");
+  const title = page.locator(".list-layout .spine-title");
+  expect(await title.evaluate(el => getComputedStyle(el).color === getComputedStyle(el.parentElement).color)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.click(".book-pin");
+  await expect(page.locator("#noSaved")).toBeVisible();
+  await page.click("#allBooks");
+  await expect(page.locator(".book-spine").nth(1)).toBeVisible();
+});
+
+test("line guide follows keyboard and comparison navigation", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 760});
+  await page.click("#startReading");
+  await page.click("#guideToggle");
+  await expect(page.locator("#guideBack")).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#guideCount")).toContainText("Line 2 of");
+  await page.click("#guideLook");
+  await expect(page.locator("#lineOriginal")).toHaveText(await page.locator(".guided").innerText());
+  await page.click("#lineNext");
+  await page.click("#lineClose");
+  await expect(page.locator("#guideCount")).toContainText("Line 3 of");
+  await expect(page.locator(".guided")).toBeFocused();
+  await expect(page.locator(".read-line[tabindex='0']")).toHaveCount(1);
+  await page.click("#guideOff");
+  await expect(page.locator("#guideDock")).toBeHidden();
+  await expect(page.locator(".read-line").nth(2)).toBeFocused();
+  await page.click("#guideToggle");
+  await page.click("#libraryBtn");
+  await expect(page.locator("#guideDock")).toBeHidden();
+});
