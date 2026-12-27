@@ -7,10 +7,13 @@
   <meta name="description" content="Spoken recall coach for readers built on Sarvam AI. Read a page in any script, close it, explain it in your own tongue, and watch Recall Mirror light up what stuck." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Serif:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Noto+Serif+Devanagari:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;600&family=Noto+Serif+Tamil:wght@400;600&family=Noto+Serif+Telugu:wght@400;600&family=Noto+Serif+Kannada:wght@400;600&family=Noto+Serif+Malayalam:wght@400;600&family=Noto+Serif+Gujarati:wght@400;600&family=Noto+Serif+Gurmukhi:wght@400;600&family=Noto+Serif+Oriya:wght@400;600&display=swap" rel="stylesheet" />
+  <link media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Serif:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Noto+Serif+Devanagari:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;600&family=Noto+Serif+Tamil:wght@400;600&family=Noto+Serif+Telugu:wght@400;600&family=Noto+Serif+Kannada:wght@400;600&family=Noto+Serif+Malayalam:wght@400;600&family=Noto+Serif+Gujarati:wght@400;600&family=Noto+Serif+Gurmukhi:wght@400;600&family=Noto+Serif+Oriya:wght@400;600&display=swap" rel="stylesheet" />
   <link rel="icon" href="/mark.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/desk.css" />
+  <link rel="stylesheet" href="/practice.css" />
+  <meta name="theme-color" content="#164f45" />
+  <link rel="manifest" href="/panna.webmanifest" />
 </head>
 <body data-act="home">
   <div class="lamp-glow" aria-hidden="true"></div>
@@ -66,19 +69,26 @@
   <main class="desk" id="mainDesk">
 
 
+    <p id="offlineBar" class="offline-bar" role="status" hidden>Offline · Read the classics and practise saved lines. Live coaching needs a connection.</p>
     <section id="home" aria-labelledby="intro">
       <div class="panorama">
         <div class="welcome">
-          <div class="edition"><i></i> THE READING ROOM</div>
+          <div class="edition"><i></i><span id="dailyEdition">The reading room</span></div>
           <h1 id="intro">Read a page.<br><em>Make it yours.</em></h1>
-          <p>Retell it in your own language. See what you remembered and hear what you missed.</p>
+          <p id="invitation">Hear a line in your language. Close the book, tell it back and see what stays with you tomorrow.</p>
           <div class="hero-actions">
             <button class="btn-seal" id="startReading" disabled>Start reading <span aria-hidden="true">→</span></button>
             <button class="walk" id="walkthrough" disabled><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" fill="none" stroke-width="1.6"/><path d="M10 7.5 17 12 10 16.5Z" fill="currentColor"/></svg>Try a sample</button>
           </div>
         </div>
       </div>
+      <div id="practiceToday" class="today" hidden>
+        <div class="today-mark" aria-hidden="true"></div>
+        <div><strong id="todayTitle"></strong><p id="todaySub"></p></div>
+        <button id="todayGo" type="button" class="btn-ink">Practise</button>
+      </div>
       <div class="return-line" id="resumeRow" hidden>
+        <button id="resumeBook" hidden type="button"></button>
         <button id="resumeBtn" type="button"></button>
         <button id="reviewsBtn" type="button" hidden></button>
       </div>
@@ -160,6 +170,10 @@
 
             <!-- Read view text (Act I) -->
             <div class="book-prose" id="readTextWrap">
+              <div class="reading-assist" id="lineBar">
+                <button id="lineOpen" type="button" class="line-link" aria-haspopup="dialog"><span class="pair-icon" aria-hidden="true">अ<span>A</span></span> <span id="lineHint">Tap a line to translate or listen</span></button>
+                <button id="quickStart" class="mini-check" type="button" aria-haspopup="dialog">Quick check <span aria-hidden="true">→</span></button>
+              </div>
               <p id="readText" class="prose-body drop-cap">Loading passage from the shelf...</p>
             </div>
 
@@ -203,6 +217,15 @@
               </div>
             </div>
 
+            <div id="chapterBar" class="chapter-bar" hidden>
+              <div id="chapterProgress" aria-hidden="true"></div>
+              <div class="chapter-nav">
+                <button id="chapterPrev" type="button" class="step-arrow" aria-label="Previous section">←</button>
+                <span id="place"></span>
+                <button id="chapterNext" type="button" class="step-arrow" aria-label="Next section">→</button>
+              </div>
+              <button id="chapterSave" type="button" class="text-action" aria-pressed="false">Bookmark on device</button>
+            </div>
             <footer class="colophon">
               <p class="colophon-source" id="readSource">Public-domain edition.</p>
               <div class="act1-actions" id="act1Actions">
@@ -210,7 +233,8 @@
                   <span>Close page &amp; recall</span>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
                 </button>
-                <button type="button" class="btn-ink" id="prepareBtn">Prepare a summary</button>
+                <button type="button" class="btn-ink" id="quickEnd">Quick check</button>
+                <button type="button" class="btn-ghost-link" id="prepareBtn">Prepare a summary</button>
                 <button type="button" class="btn-ghost-link" id="previewMirrorBtn">
                   Try guided sample
                 </button>
@@ -271,6 +295,7 @@
                   <span>Check my recall</span>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
                 </button>
+                <button type="button" class="btn-ghost-link" id="selfCheckBtn">Check by myself</button>
                 <button type="button" class="btn-ghost-link" id="instantDemoFromRecallBtn">Try guided sample</button>
               </div>
             </div>
@@ -325,12 +350,16 @@
             <select id="cardLangSelect" class="compact-select" aria-label="Translate feedback language"></select>
             <button type="button" class="btn-ink" id="retryRecallBtn">Retry recall</button>
             <button type="button" class="btn-ghost-link" id="saveShelfBtn">View shelf</button>
-            <button type="button" class="btn-ghost-link" id="newPassageBtn">Back to page</button>
+            <button type="button" class="btn-ink" id="chapterAfter" hidden>Next section →</button>
+                <button type="button" class="btn-ghost-link" id="newPassageBtn">Back to page</button>
           </div>
         </div>
 
         <div class="review-focus">
-          <div id="focusCopy"><span class="edition" id="focusLabel"></span><p id="focusPoint"></p></div>
+          <div id="focusCopy"><span class="edition" id="focusLabel"></span><p id="focusPoint"></p>
+              <button type="button" class="text-action" id="saveFocus" hidden>Practise this line tomorrow</button>
+              <span id="saveFocusStatus" role="status" class="hint-text"></span>
+            </div>
         </div>
         <div class="missed-audio-bar" id="missedAudioBar">
           <button type="button" class="missed-play-btn" id="playFeedbackBtn" aria-label="Hear only what I missed">
@@ -434,11 +463,16 @@
       </div>
 
       <div class="drawer-stats">
-        <div><strong id="statSessions">0</strong><span>Sessions</span></div>
-        <div><strong id="statAvgScore">0%</strong><span>Avg recall</span></div>
-        <div><strong id="statDueCards">0</strong><span>Due now</span></div>
+        <div><strong id="statSessions">0</strong><span>AI sessions</span></div>
+        <div><strong id="statAvgScore">0%</strong><span>AI recall</span></div>
+        <div><strong id="statDueCards">0</strong><span>AI reviews due</span></div>
       </div>
 
+      <section class="practice-summary" id="practiceSummary" hidden>
+        <div class="section-cap"><h3>Quick checks</h3><button class="text-action" id="shelfPractice">Practise</button></div>
+        <p class="hint-text" id="practiceStats"></p>
+        <details><summary>Saved questions</summary><div id="savedQuestions"></div></details>
+      </section>
       <div class="drawer-actions">
         <button type="button" class="btn-ink" id="deckSampleBtn">Preview sample shelf</button>
         <button type="button" class="btn-ghost-link danger-link" id="clearHistoryBtn">Clear shelf</button>
@@ -446,7 +480,7 @@
 
       <button id="undoClear" class="btn-ink" hidden>Undo clear</button>
       <section class="drawer-section">
-        <h3>Review queue</h3>
+        <h3>AI review queue</h3>
         <div id="deckList" class="index-card-list"></div>
       </section>
 
@@ -500,12 +534,12 @@
       <div class="drawer-head">
         <div>
           <span class="stamp-mini">CUSTOM PAGE</span>
-          <h2 id="pasteModalTitle">Paste a book passage</h2>
+          <h2 id="pasteModalTitle">Paste a page or chapter</h2>
         </div>
         <button type="button" class="icon-close" data-close-modal="pasteModal" aria-label="Close paste modal">&times;</button>
       </div>
       <form id="pasteForm" class="modal-form">
-        <p class="hint-text">Use non-sensitive text. Panna sends it to Sarvam for AI features. Scored pages are saved in this browser until cleared or replaced by newer pages.</p>
+        <p class="hint-text">Long chapters open in short sections. Coaching sends only the current section to Sarvam. Scored sections and bookmarks stay on this device. Avoid sensitive text.</p>
         <div class="form-row">
           <label for="pasteTitle">Title / chapter
             <input id="pasteTitle" type="text" maxlength="120" placeholder="Atomic Habits, Ch. 1" />
@@ -514,8 +548,8 @@
             <select id="pasteLang"></select>
           </label>
         </div>
-        <label for="pasteText">Text (100 to 12,000 characters)
-          <textarea id="pasteText" maxlength="12000" minlength="100" required rows="7" placeholder="Paste any page from your book, notes, or article..."></textarea>
+        <label for="pasteText">Text (100 to 60,000 characters)
+          <textarea id="pasteText" maxlength="60000" minlength="100" required rows="7" placeholder="Paste any page from your book, notes, or article..."></textarea>
         </label>
         <div class="modal-foot">
           <span class="hint-text" id="pasteCharCount">0 characters</span>
@@ -541,7 +575,7 @@
           <input id="docFileInput" type="file" accept="image/png,image/jpeg,application/pdf" hidden />
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
           <strong>Drop a book page photo or PDF</strong>
-          <span class="hint-text">PNG, JPG, or PDF up to 8 MB &middot; one short passage at a time</span>
+          <span class="hint-text">PNG, JPG, or PDF up to 8 MB &middot; long text opens in sections</span>
           <div class="drop-actions">
             <select id="docLang" aria-label="Document language"></select>
             <button type="button" class="btn-ink" id="chooseDocBtn">Choose file</button>
@@ -550,7 +584,7 @@
         </div>
 
         <div id="docPreviewWrap" hidden>
-          <label for="docExtractedText">Extracted text (select a passage of 80 to 12,000 characters)
+          <label for="docExtractedText">Extracted text (select a passage of 80 to 60,000 characters)
             <textarea id="docExtractedText" rows="6"></textarea>
           </label>
           <div class="modal-foot">
@@ -561,6 +595,73 @@
       </div>
     </div>
   </div>
+
+  <dialog id="lineDialog" class="bookmark-dialog" aria-labelledby="lineCount">
+    <div class="note-head">
+      <span class="edition" id="lineCount"></span>
+      <button id="lineClose" type="button" class="icon-close" aria-label="Close line reader" autofocus>×</button>
+    </div>
+    <div class="note-body">
+      <div class="pair-head"><strong id="sourceLanguage"></strong><button type="button" id="sourceListen" class="say">Listen</button></div>
+      <p class="original-line" id="lineOriginal"></p>
+      <div class="pair-pane">
+        <div class="pair-head">
+          <select id="pairLanguage" class="compact-select" aria-label="Compare with language"></select>
+          <button type="button" id="targetListen" class="say" hidden>Listen</button>
+        </div>
+        <p id="parallel" aria-live="polite" hidden></p>
+        <span id="pairNote" class="hint-text"></span>
+        <button id="lineTranslate" type="button" class="btn-ink">Translate this line</button>
+      </div>
+      <span class="hint-text" role="status" id="lineStatus"></span>
+      <audio id="lineAudio" hidden></audio>
+      <div class="line-steps">
+        <button type="button" class="step-arrow" id="linePrev" aria-label="Previous line">←</button>
+        <button type="button" class="btn-seal" id="pinLine" aria-pressed="false">Save for tomorrow</button>
+        <button type="button" class="step-arrow" id="lineNext" aria-label="Next line">→</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="practiceDialog" class="bookmark-dialog" aria-labelledby="practiceTitle">
+    <div class="note-head">
+      <span class="edition" id="practiceTitle">Quick check</span>
+      <button id="practiceClose" type="button" class="icon-close" aria-label="Close quick check">×</button>
+    </div>
+    <div class="note-body">
+      <div id="practiceProgress" aria-hidden="true"></div>
+      <section id="exercise">
+        <p id="exerciseContext" class="hint-text"></p>
+        <h2 id="ask" tabindex="-1"></h2>
+        <div id="recite">
+          <label class="hint-text" for="thought" id="reciteLabel">Say it to yourself or write it below.</label>
+          <textarea rows="3" maxlength="800" id="thought" placeholder="Your answer stays on this screen."></textarea>
+          <button id="reveal" class="btn-seal" type="button">Show the answer</button>
+          <p class="hint-text fine">Self-check · No recording or AI score</p>
+        </div>
+        <section id="answerPanel" hidden>
+          <p id="myThought" hidden></p>
+          <p class="answer-text" id="answerText" tabindex="-1"></p>
+          <blockquote id="answerQuote"></blockquote>
+          <p class="hint-text" id="rateLabel">How did you do?</p>
+          <div class="self-rate">
+            <button id="again" class="btn-ink" type="button">Missed it</button>
+            <button id="remembered" class="btn-seal" type="button">Got it</button>
+          </div>
+        </section>
+      </section>
+      <section id="practiceEnd" hidden>
+        <div class="today-mark" aria-hidden="true"></div>
+        <h2 id="finishTitle" tabindex="-1"></h2>
+        <p id="finishInfo"></p>
+        <div class="self-rate">
+          <button id="finishBack" type="button" class="btn-ink">Done</button>
+          <button id="finishNext" type="button" class="btn-seal">Next page →</button>
+        </div>
+      </section>
+      <p id="practiceStatus" class="hint-text" role="status"></p>
+    </div>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>

@@ -1,3 +1,6 @@
+import { createChapters } from "./chapters.js";
+import { createChecks } from "./checks.js";
+import { createLineReader } from "./line-reader.js";
 import { WavRecorder, blobToBase64 } from "/audio.js";
 import { PASSAGES } from "./classics.js";
 import { samplePage, sampleResult, examples } from "./sample.js";
@@ -185,8 +188,27 @@ function begin(name) {
   return controller.signal;
 }
 
+// A small, page-scoped memo. Never persist provider output or replay a grade.
+const memo = new Map();
+let memoBytes = 0;
+function forgetPage() {
+  memo.clear();
+  memoBytes = 0;
+  for (const id of ["lineAudio", "readAudioPlayer", "scriptPreviewAudio", "cardAudioPlayer"]) {
+    $(id).removeAttribute("src");
+  }
+}
+
 async function apiPost(url, payload, signal) {
   signal.throwIfAborted();
+  const key = url === "/api/translate" || url === "/api/tts" ? url + JSON.stringify(payload) : "";
+  if (key && memo.has(key)) {
+    const hit = memo.get(key);
+    memo.delete(key);
+    memo.set(key, hit);
+    return { ...hit.data, cached: true, latencyMs: 0 };
+  }
+  if (!navigator.onLine) throw new Error("Offline. Try a quick check or reconnect for live coaching.");
   const res = await fetch(url, {
     method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
     headers: { "Content-Type": "application/json" },
@@ -196,9 +218,22 @@ async function apiPost(url, payload, signal) {
   signal.throwIfAborted();
   if (!res.ok || !data.ok) {
     if (data.code === "MISSING_API_KEY" || res.status === 402 || data.code === "DAILY_BUDGET_GUARD") {
-      throw new Error("Live coaching is unavailable. Try the guided sample from the library.");
+      throw new Error("Live coaching is unavailable. Try Quick check on the reading page.");
     }
     throw new Error(data.error || "No response from the coach. Please try again.");
+  }
+  if (key && (data.audioBase64 || data.translated?.every(t => typeof t === "string" && t.trim()))) {
+    const bytes = 2 * (key.length + (data.audioBase64?.length || JSON.stringify(data).length));
+    if (bytes <= 4000000) {
+      if (memo.has(key)) memoBytes -= memo.get(key).bytes;
+      memo.set(key, {data, bytes});
+      memoBytes += bytes;
+      while (memoBytes > 4000000 || memo.size > 16) {
+        const first = memo.keys().next().value;
+        memoBytes -= memo.get(first).bytes;
+        memo.delete(first);
+      }
+    }
   }
   return data;
 }
@@ -207,7 +242,7 @@ function stopAudio() {
   cancelJob("audio");
   clearTimeout(previewStopTimer);
   for (const player of document.querySelectorAll("audio")) player.pause();
-  for (const id of ["scriptPreviewBtn", "playSummaryBtn", "playPromptBtn", "playFeedbackBtn"]) {
+  for (const id of ["scriptPreviewBtn", "playSummaryBtn", "playPromptBtn", "playFeedbackBtn", "sourceListen", "targetListen"]) {
     $(id).classList.remove("playing", "loading");
     $(id).disabled = false;
   }
@@ -238,6 +273,7 @@ function setAct(next) {
   $("scriptRibbon").hidden = !reading || state.demo;
   $("analysisReady").hidden = !reading || !state.analysis;
   $("sampleMode").hidden = !(reading && state.demo);
+  $("lineBar").hidden = $("quickEnd").hidden = $("selfCheckBtn").hidden = state.demo;
   $("prepareBtn").hidden = state.demo;
   $("prepareBtn").disabled = false;
   $("prepareBtn").textContent = state.analysis ? "Show summary" : "Prepare a summary";
@@ -250,7 +286,7 @@ function setAct(next) {
   $("fillSampleBtn").hidden = state.demo || !examples[state.currentPassage?.id];
   $("answerEditor").hidden = state.demo;
   $("sampleText").hidden = !state.demo;
-  $("scoreBtn").disabled = $("discard").disabled = false;
+  $("selfCheckBtn").disabled = $("scoreBtn").disabled = $("discard").disabled = false;
   $("scoreBtn").querySelector("span").textContent = state.demo ? "Reveal sample results" : "Check my recall";
   $("recallPromptBanner").textContent = state.demo ?
     (state.demoRetry ? "What did the reader add?" : "What did this reader remember?") :
@@ -269,6 +305,9 @@ function setAct(next) {
     else btn.removeAttribute("aria-current");
   });
   if (home) {
+    forgetPage();
+    lineReader.clear();
+    chapters.display(null);
     state.currentPassage = null;
     state.analysis = state.analysisBase = state.cardResult = state.cardResultBase = null;
     $("recallTranscript").value = "";
@@ -276,7 +315,7 @@ function setAct(next) {
     renderSpineRail();
     updateShelfStats();
   }
-  if (speaking) voiceOrb.start();
+  if (speaking && !state.demo && navigator.onLine) voiceOrb.start();
   else voiceOrb.stop();
   window.scrollTo(0, 0);
   const target = home ? "startReading" : reading ? "readTitle" : mirror ? "cardGradeTag" : state.demo ? "scoreBtn" : "recordBtn";
@@ -300,6 +339,7 @@ function openOverlay(id, triggerBtn) {
   if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "true");
   document.body.style.overflow = "hidden";
   if (id === "shelfDrawer") renderDeckView();
+  if (id === "stackDrawer" && !evalLoaded) loadEvalSummary();
   const closeBtn = el.querySelector("[data-close-drawer], [data-close-modal]");
   if (closeBtn) closeBtn.focus();
 }
@@ -322,9 +362,8 @@ function closeAllOverlays() {
 }
 
 // ---------- Local Storage Reading Shelf & Streak ----------
-function computeStreakDays(history) {
-  if (!Array.isArray(history) || history.length === 0) return 0;
-  const days = new Set(history.map((h) => localDay(h.at)));
+function computeStreakDays(history, practiceDays = []) {
+  const days = new Set([...practiceDays, ...history.map(h => localDay(h.at))]);
   let streak = 0;
   const cursor = new Date();
   for (let i = 0; i < 30; i++) {
@@ -341,11 +380,11 @@ function computeStreakDays(history) {
   return streak;
 }
 
-function renderWeekDots(history) {
+function renderWeekDots(history, practiceDays = []) {
   const wrap = $("weekDots");
   if (!wrap) return;
   wrap.innerHTML = "";
-  const activeDays = new Set((history || []).map((h) => localDay(h.at)));
+  const activeDays = new Set([...practiceDays, ...history.map(h => localDay(h.at))]);
   const cursor = new Date();
   cursor.setDate(cursor.getDate() - 6);
   for (let i = 0; i < 7; i++) {
@@ -363,13 +402,17 @@ let sampleShelf = null;
 let undoShelf = null;
 
 function updateShelfStats() {
-  const { history, deck } = getShelf();
+  const shelf = getShelf();
+  const { history, deck } = shelf;
+  checks.home(shelf);
   const due = deck.filter(c => new Date(c.dueAt) <= Date.now()).length;
-  $("topStreakPip").textContent = computeStreakDays(history) + "d";
+  $("topStreakPip").textContent = computeStreakDays(history, shelf.practiceDays) + "d";
   $("dueBadge").hidden = !due;
   $("dueBadge").textContent = due;
-  $("resumeRow").hidden = !history.length && !due;
-  $("resumeBtn").hidden = !history.length;
+  $("resumeRow").hidden = !history.length && !due && !shelf.book;
+  $("resumeBook").hidden = !shelf.book;
+  $("resumeBook").textContent = shelf.book ? "Resume " + shelf.book.title + " · " + (shelf.book.index+1) + "/" + shelf.book.parts.length + " →" : "";
+  $("resumeBtn").hidden = !history.length || Boolean(shelf.book && shelf.pages[history[0].passageId]?.bookId === shelf.book.id);
   $("resumeBtn").textContent = history.length ? "Continue · " + history[0].title + " →" : "";
   $("reviewsBtn").hidden = !due;
   $("reviewsBtn").textContent = "Test from memory · " + due + (due === 1 ? " idea due" : " ideas due");
@@ -403,6 +446,7 @@ function clearLocalShelf() {
   const current = getShelf();
   if (!storeShelf({ history: [], deck: [], pages: {} })) return showToast("Unable to clear this device's shelf.", true);
   undoShelf = current;
+  chapters.display(state.currentPassage);
   $("undoClear").hidden = false;
   updateShelfStats();
   renderDeckView();
@@ -446,21 +490,22 @@ function formatDue(iso) {
 }
 
 function renderDeckView() {
-  const { history, deck } = sampleShelf || getShelf();
+  const { history, deck, practice, practiceDays, book } = sampleShelf || getShelf();
   const isSample = Boolean(sampleShelf);
   $("deckSampleBtn").textContent = isSample ? "Return to my shelf" : "Preview sample shelf";
-  $("clearHistoryBtn").hidden = isSample || !(history.length || deck.length);
+  $("clearHistoryBtn").hidden = isSample || !(history.length || deck.length || practice?.length || practiceDays?.length || book);
+  checks.drawer(isSample);
   $("undoClear").hidden = isSample || !undoShelf;
   const now = Date.now();
 
-  $("statStreak").textContent = String(computeStreakDays(history));
+  $("statStreak").textContent = String(computeStreakDays(history, practiceDays));
   $("statSessions").textContent = String(history.length);
   const avg = history.length ? Math.round(history.reduce((s, h) => s + (h.percent || 0), 0) / history.length) : 0;
   $("statAvgScore").textContent = `${avg}%`;
   const dueCount = deck.filter((c) => new Date(c.dueAt).getTime() <= now).length;
   $("statDueCards").textContent = String(dueCount);
   $("deckSampleNotice").hidden = !isSample;
-  renderWeekDots(history);
+  renderWeekDots(history, practiceDays);
 
   const deckList = $("deckList");
   deckList.innerHTML = "";
@@ -549,6 +594,7 @@ function languageBreakdownTable(rows) {
 }
 
 // ---------- Eval Drawer ----------
+let evalLoaded = false;
 async function loadEvalSummary() {
   const wrap = $("evalSummaryWrap");
   if (!wrap) return;
@@ -557,6 +603,7 @@ async function loadEvalSummary() {
     const data = await res.json();
     const s = data.eval || data.summary;
     if (!res.ok || !data.ok || !s) throw new Error("Eval pending");
+    evalLoaded = true;
     const p = s.prism;
     const c = s.chat105b;
     const h = s.hybrid;
@@ -601,7 +648,7 @@ async function loadEvalSummary() {
       <p class="hint-text" style="margin:0">Language rows count labelled eval items, not live reader sessions. Hinglish is the only group where Prism missed more than one item.</p>
     `;
   } catch {
-    wrap.textContent = "Run npm run eval:prism to populate the 30-item benchmark summary.";
+    wrap.textContent = "Benchmark unavailable. Reopen this panel when connected.";
   }
 }
 
@@ -642,6 +689,7 @@ function chooseComfortLanguage(code) {
   write("panna_language", code);
   $("globalLangSelect").value = code;
   renderScriptRibbon();
+  if (state.act === "home") updateShelfStats();
   if (state.act === "read" && state.analysisBase) translateAnalysisTo(code);
   if (state.act === "mirror" && state.cardResultBase) switchCardLang(code);
   if (state.act === "recall") {
@@ -672,7 +720,7 @@ async function playText(text, language, playerId, button) {
       $("readAudioWrap").hidden = false;
       $("readAudioMeta").textContent = getLangInfo(language).nativeName;
     }
-    recordMetric("Listen", data.model, data.latencyMs, language);
+    recordMetric(data.cached ? "Replay" : "Listen", data.model, data.latencyMs, data.cached ? "in memory" : language);
     await audio.play();
     if (signal.aborted) return;
     button.classList.add("playing");
@@ -688,7 +736,8 @@ async function playText(text, language, playerId, button) {
   } catch (err) {
     if (!signal.aborted) {
       if (isCard) $("cardAudioMeta").textContent = "Could not play. Try again.";
-      showToast(err.message, true);
+      if (playerId === "lineAudio") $("lineStatus").textContent = err.message;
+      else showToast(err.message, true);
     }
   } finally {
     if (!signal.aborted) {
@@ -706,6 +755,7 @@ function renderSpineRail() {
     ? state.passages
     : state.passages.filter((p) => p.language === state.filterLang);
 
+  const { history, practice = [] } = getShelf();
   list.forEach((p, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -732,8 +782,9 @@ function renderSpineRail() {
     art.setAttribute("aria-hidden", "true");
     const detail = document.createElement("span");
     detail.className = "spine-detail";
-    const last = getShelf().history.find(h => h.passageId === p.id);
-    detail.textContent = p.readMinutes + " min" + (last ? " · " + last.percent + "% recall" : "");
+    const last = history.find(h => h.passageId === p.id);
+    const tried = practice.some(c => c.pageId === p.id && c.seen != null);
+    detail.textContent = p.readMinutes + " min" + (last ? " · " + last.percent + "% recall" : tried ? " · Practised" : "");
     btn.append(lang, art, title, author, detail);
     btn.addEventListener("click", () => loadPassageOntoDesk(p));
     rail.append(btn);
@@ -742,6 +793,7 @@ function renderSpineRail() {
 
 
 function loadPassageOntoDesk(passage, demo = false) {
+  forgetPage();
   state.demo = demo;
   state.demoRetry = false;
   state.comparison = null;
@@ -749,6 +801,7 @@ function loadPassageOntoDesk(passage, demo = false) {
   state.analysisLang = passage.language;
   state.example = false;
   state.currentPassage = passage;
+  chapters.display(passage);
   state.analysis = null;
   state.analysisBase = null;
   state.cardResult = null;
@@ -779,7 +832,8 @@ function loadPassageOntoDesk(passage, demo = false) {
   $("readAuthor").textContent = `${passage.author || "Public-domain edition"}${passage.year ? ` (${passage.year})` : ""}`;
 
   const textEl = $("readText");
-  textEl.textContent = passage.text;
+  if (demo) textEl.textContent = passage.text;
+  else lineReader.render(passage);
   const isIndic = INDIC_SCRIPT_RE.test(passage.text);
   textEl.classList.toggle("indic-script", isIndic);
   textEl.classList.toggle("drop-cap", !isIndic);
@@ -906,7 +960,11 @@ class VoiceOrb {
     }
     const tick = (now) => {
       if (!this.running) return;
-      this.drawFrame(now);
+      // Keep the idle orb inexpensive. Use a higher cadence for speech feedback.
+      if (now - (this.lastFrame || 0) >= (state.recorder?.recording || state.typingPulse > 0.01 ? 32 : 90)) {
+        this.drawFrame(now);
+        this.lastFrame = now;
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -1025,7 +1083,7 @@ function dropClip() {
 
 function idleRecorder() {
   clearInterval(state.recordInterval);
-  $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = false;
+  $("selfCheckBtn").disabled = $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = false;
   $("cancelRecording").hidden = true;
   $("recordBtn").classList.remove("recording");
   $("recordBtn").setAttribute("aria-label", "Start speaking your recall");
@@ -1054,7 +1112,7 @@ async function startRecording() {
   });
   state.recorder = recorder;
   state.recordLang = state.sessionLang;
-  $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = true;
+  $("selfCheckBtn").disabled = $("recordBtn").disabled = $("scoreBtn").disabled = $("recallTranscript").disabled = $("fillSampleBtn").disabled = true;
   $("recordBtnLabel").textContent = "Waiting for microphone…";
   $("cancelRecording").hidden = false;
   try {
@@ -1131,7 +1189,7 @@ function enterRecall({ retry = false, add = false } = {}) {
 }
 
 async function handleScore() {
-  if (state.act !== "recall" || $("scoreBtn").disabled) return;
+  if (state.act !== "recall" || $("scoreBtn").disabled || (!navigator.onLine && !state.demo)) return;
   if (state.demo) {
     const result = sampleResult(state.demoRetry);
     if (state.demoRetry) {
@@ -1145,7 +1203,7 @@ async function handleScore() {
   if (transcript.length < 8) return showToast("Tell me a little more. Try a full sentence.", true);
   const signal = begin("score");
   stopAudio();
-  const controls = ["scoreBtn", "recordBtn", "fillSampleBtn", "recallTranscript", "discard"];
+  const controls = ["scoreBtn", "recordBtn", "fillSampleBtn", "recallTranscript", "discard", "selfCheckBtn"];
   controls.forEach(id => $(id).disabled = true);
   const label = $("scoreBtn").querySelector("span");
   const start = performance.now();
@@ -1246,6 +1304,7 @@ function renderRecallCard() {
   $("mirrorSampleBadge").hidden = !state.demo;
   $("focusLabel").textContent = needs.length ? "REVISIT THIS IDEA" : "A THOUGHT TO KEEP";
   $("focusPoint").textContent = focus.point;
+  checks.focusItem(focus);
   $("focusPoint").lang = state.cardLang;
   $("cardLangSelect").value = state.cardLang;
   $("cardLangSelect").hidden = $("missedAudioBar").hidden = $("answerFollowUp").hidden = state.demo;
@@ -1555,8 +1614,14 @@ function boot() {
   updateShelfStats();
   $("startReading").disabled = $("walkthrough").disabled = false;
   $("bootStatus").hidden = true;
-  loadEvalSummary();
-  fetch("/api/languages").then(r => r.json()).then(data => {
+  updateConnectivity();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      $("offlineBar").textContent = "Offline library could not be set up. You can still read online.";
+      $("offlineBar").hidden = false;
+    });
+  }
+  if (navigator.onLine) fetch("/api/languages").then(r => r.json()).then(data => {
     if (data.ok && data.languages?.length) state.languages = data.languages;
   }).catch(() => { /* Bundled catalogue and sample remain available. */ });
 }
@@ -1569,7 +1634,34 @@ function onClick(id, action) {
   $(id).addEventListener("click", action);
 }
 
-onClick("startReading", () => loadPassageOntoDesk(PASSAGES[0]));
+const chapters = createChapters({
+  open: loadPassageOntoDesk, refresh: updateShelfStats, show: showToast,
+  changed() { undoShelf = null; $("undoClear").hidden = true; }
+});
+const checks = createChecks({
+  chapters,
+  state, openPage: loadPassageOntoDesk, closeOverlays: closeAllOverlays, updateShelf: updateShelfStats,
+  resetRecorder, stopAudio, onSave() { undoShelf = null; $("undoClear").hidden = true; }
+});
+const lineReader = createLineReader({
+  state, post: apiPost, play: playText, stopAudio, getLangInfo, recordMetric, toggleCard: checks.toggleCard
+});
+
+function updateConnectivity() {
+  $("offlineBar").hidden = navigator.onLine;
+  document.body.classList.toggle("offline", !navigator.onLine);
+  $("openUploadModalBtn").disabled = !navigator.onLine;
+}
+window.addEventListener("online", updateConnectivity);
+window.addEventListener("offline", updateConnectivity);
+window.addEventListener("storage", e => {
+  if (e.key !== "panna_shelf_v2" && e.key !== null) return;
+  undoShelf = null;
+  updateShelfStats();
+  if (state.act === "home") renderSpineRail();
+  else chapters.display(state.currentPassage);
+  if (activeOverlay?.id === "shelfDrawer") renderDeckView();
+});
 onClick("walkthrough", launchSample);
 onClick("previewMirrorBtn", launchSample);
 onClick("instantDemoFromRecallBtn", launchSample);
@@ -1615,6 +1707,7 @@ window.addEventListener("pagehide", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && state.recorder) resetRecorder();
+  if (!document.hidden && state.act === "home") updateShelfStats();
 });
 $("recallTranscript").addEventListener("input", () => {
   state.typingPulse = Math.min(0.45, state.typingPulse + 0.14);
@@ -1654,9 +1747,10 @@ onClick("viewSource", () => {
   $("bookWrapper").scrollIntoView({ block: "start" });
 });
 onClick("undoClear", () => {
-  if (!undoShelf || getShelf().history.length) return;
+  if (!undoShelf || getShelf().history.length || getShelf().practice?.length) return;
   if (!storeShelf(undoShelf)) return showToast("Could not restore. Check device storage.", true);
   undoShelf = null;
+  chapters.display(state.currentPassage);
   renderDeckView();
   renderSpineRail();
   updateShelfStats();
@@ -1682,17 +1776,18 @@ $("deckSampleBtn").addEventListener("click", loadSampleShelf);
 $("clearHistoryBtn").addEventListener("click", clearLocalShelf);
 
 $("pasteText").addEventListener("input", () => {
-  $("pasteCharCount").textContent = `${$("pasteText").value.length} characters`;
+  const n = $("pasteText").value.length;
+  $("pasteCharCount").textContent = n + " characters" + (n > 1650 ? " · Reads in short sections" : "");
 });
 $("pasteForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("pasteText").value.trim();
-  if (text.length < 100 || text.length > 12000) {
-    showToast("Please paste 100 to 12,000 characters.", true);
+  if (text.length < 100 || text.length > 60000) {
+    showToast("Please paste 100 to 60,000 characters.", true);
     return;
   }
   closeAllOverlays();
-  loadPassageOntoDesk({
+  chapters.bring({
     id: `custom-${Date.now()}`,
     title: $("pasteTitle").value.trim() || "Pasted Passage",
     author: "Your reading shelf",
@@ -1716,19 +1811,19 @@ dz.addEventListener("drop", (e) => {
 });
 $("useDocBtn").addEventListener("click", () => {
   const text = $("docExtractedText").value.trim();
-  if (text.length < 80 || text.length > 12000) {
-    showToast("Choose between 80 and 12,000 characters from the scan.", true);
+  if (text.length < 80 || text.length > 60000) {
+    showToast("Choose between 80 and 60,000 characters from the scan.", true);
     return;
   }
   closeAllOverlays();
-  loadPassageOntoDesk({
+  chapters.bring({
     id: `scan-${Date.now()}`,
     title: "Scanned Book Page",
     author: "Document AI (sarvam-vision-v1)",
     language: $("docLang").value,
     category: "Scanned Page",
     readMinutes: Math.max(1, Math.round(text.split(/\s+/).length / 180)),
-    source: "Extracted via Sarvam Document AI.",
+    source: "Sarvam Document AI · Scored sections and bookmarks are saved on this device.",
     text
   });
 });
@@ -1744,6 +1839,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("keydown", e => {
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape" && !activeOverlay) focusMode(false);
   if (e.key !== "Tab" || !activeOverlay) return;
   const controls = [...$(activeOverlay.id).querySelectorAll("button,input,textarea,select,a[href],summary")]

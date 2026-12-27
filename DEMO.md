@@ -1,13 +1,13 @@
 # A page you remember
 
-## Live walkthrough (about 75 seconds)
+## A live walkthrough in 80 seconds
 
-1. **0 to 8 seconds.** Open the library. "Yesterday I finished a chapter. Today I can remember the title. What happened to the ideas?"
-2. **8 to 20.** Choose Hindi in the top bar. Open Gitanjali in English. Read the first lines and the passage about reason. Close the page.
-3. **20 to 32.** Record a genuine short retelling in Hinglish. Stop, replay and correct any transcription mistakes. Check the answer.
-4. **32 to 48.** Show the idea that needs attention. Select a highlighted quotation to reveal the original evidence. Play the Hindi recap. If all ideas were recalled, explain the strongest example instead.
-5. **48 to 62.** Try again without looking. Show the actual change, including a flat or lower score if that happens. Explain that one retry measures immediate practice.
-6. **62 to 75.** Open My shelf, show the scheduled review, then open How it works for the actual session timings. "The important test comes later, when I return to this page without rereading it."
+1. **0 to 8 seconds.** "Last night I read a poem. Today I remember the title. Can I still explain the line that mattered?"
+2. **8 to 22.** Open Gitanjali and select the stream of reason. Switch from the Hindi reading note to Bengali. These are prepared comparisons. Play one line with Bulbul. Choose a different language and tap Translate to demonstrate a live Mayura request.
+3. **22 to 35.** Save the line for tomorrow. Close the line reader and select Hindi in the top bar. Choose Close page & recall, retell the poem in Hinglish, and correct the transcript if necessary.
+4. **35 to 52.** Check recall. Show one specific idea and the quoted source. Play the Hindi recap. Mention that Prism grades the ideas, and a low-confidence result may receive a second review.
+5. **52 to 68.** Open My shelf. If a real review from a previous day is due, attempt it before revealing the answer. Otherwise use Practise early and say it is an immediate retry. A quick check records a self-rating.
+6. **68 to 80.** With the offline library already installed, go offline, reload and open a classic. Show the private quick check. "Even on the train, I can keep reading and testing myself." Reconnect after the demonstration.
 
 ## Before recording
 

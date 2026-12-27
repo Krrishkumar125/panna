@@ -508,7 +508,7 @@ export class SarvamClient {
    * 2. Only items with raw topProb < 0.65 are sent to sarvam-105b-conversations for a targeted re-grade.
    * If the System-2 call fails, Prism grades are kept and escalationError is reported.
    */
-  async scoreRecallHybrid({ text, transcript, keyPoints }) {
+  async scoreRecallHybrid({ text, transcript, keyPoints, beforeEscalation }) {
     const start = Date.now();
     const prism = await this.scoreRecall({ text, transcript, keyPoints });
     const uncertainIds = new Set(prism.items.filter((it) => isUncertainEvaluation(it.evaluation)).map((it) => it.id));
@@ -518,6 +518,7 @@ export class SarvamClient {
     let escalationError = null;
     if (uncertainPoints.length > 0) {
       try {
+        beforeEscalation?.();
         escalation = await this.gradeRecallWith105b({ text, transcript, keyPoints: uncertainPoints });
       } catch (err) {
         escalationError = err?.code || `HTTP_${err?.status || 502}`;

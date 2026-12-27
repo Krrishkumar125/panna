@@ -61,7 +61,7 @@ export function recordAttempt(shelf, page, result, when = new Date()) {
     verdict: item.evaluation.verdict, percent: item.evaluation.percent, ...item.nextReview
   }));
   const deck = [...cards, ...shelf.deck.filter(c => c.passageId !== page.id && ids.has(c.passageId))].slice(0, 120);
-  return { history, deck, pages };
+  return { ...shelf, history, deck, pages };
 }
 
 export function compareAttempts(previous, current) {

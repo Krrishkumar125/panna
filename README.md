@@ -1,16 +1,36 @@
 # Panna
 
-Read a page. Close it. Explain it in your own language. Find the idea you missed, then see if you can recall it without looking.
+What do you remember the day after you finish a chapter? Panna helps you read in one language, explain the ideas in another and return to the lines you found difficult.
 
 [Open Panna](https://panna-nw8u.onrender.com) · [Read More Books, Track 1](https://www.sarvam.ai/year-end-hackathon) · [Demo guide](DEMO.md)
 
-## Try it
+## Try it in one minute
 
-**Without a key:** Choose **Try a sample**. Read Tagore, check an example retelling, select a highlighted passage, then try **See the second attempt**. This scripted walkthrough works without calling Sarvam. Scores and changes are illustrative and never count toward your streak.
+1. Choose **Start reading** on a fresh shelf. In Gitanjali, tap the line about the clear stream of reason. Compare the Hindi reading note with **বাংলা**. The two Tagore texts are paired by theme. Hindi notes are written for this edition. All three work without an API key.
+2. **Save for tomorrow** turns a line into a private missing-word question. **Quick check** asks questions about the meaning of the classic. Think first, reveal the evidence and rate your own answer. Finish, then open **My shelf**. Free-text answers from these checks are discarded.
+3. Return on the next local day. Open the due questions before rereading. Saved cards use intervals of 1, 3, 7, 14 and 30 days. Early success leaves the due date alone. A miss brings a card back tomorrow. Quick checks are self-rated and kept separate from AI grades.
 
-**Live:** Pick one of six short readings in four languages or bring a page of your own. Try reading in English and selecting हिन्दी for your voice and feedback. Close the page, speak for up to 30 seconds or type your answer. Edit the transcript before grading. A summary is optional.
+**Your own chapter.** Paste up to 60,000 characters or review the text of a scan. Longer passages open in short sections. Coaching uses only the current section. Choose **Bookmark on device** to keep one chapter and follow your reading position. Removing that bookmark leaves separately saved reviews intact. Selecting a file still sends the file to Sarvam for OCR.
 
-**After feedback:** Hear the ideas you missed, answer a targeted question, or explain the whole thing again. Attempts are compared only when they use the same evidence. A recovered idea moved from missed or partial to recalled. An immediate gain is practice, not proof of retention. Come back when the review is due and use **Test from memory** before rereading.
+**Guided example.** Choose **Try a sample**. Read Tagore, check an example retelling, select a highlighted passage, then try **See the second attempt**. This scripted walkthrough works without calling Sarvam. Scores and changes are illustrative and never count toward your streak.
+
+**Live Sarvam coaching.** Pick one of six short readings in four languages or bring a page of your own. Try reading in English and selecting हिन्दी for your voice and feedback. Close the page, speak for up to 30 seconds or type your answer. Edit the transcript before grading. A summary is optional.
+
+**After feedback.** Hear the ideas you missed, answer a targeted question, or explain the whole thing again. Attempts are compared only when they use the same evidence. A recovered idea moved from missed or partial to recalled. An immediate gain is practice, not proof of retention. Come back when the review is due and use **Test from memory** before rereading.
+
+## When to use each mode
+
+| Task | Connectivity | What goes to the provider |
+|---|---|---|
+| Read, compare the paired poem, answer a quick check or review a saved line | Works offline after initial setup | Nothing |
+| Hear or translate a line | Online for a new request | The selected line or reading note |
+| Scan a document | Online | The selected file |
+| Explain a passage by voice | Online | Audio for transcription, then text for coaching |
+| Type an explanation | Online | Passage, key ideas and reader response for grading |
+
+The twelve built-in questions are tied to exact quotes. They have English prompts and an additional language for each edition. Personal passages get locally generated missing-word practice. The eleven voice choices refer to Sarvam features. The whole interface is not localized into eleven languages.
+
+The choice to ask readers to recall before rereading follows [Roediger and Karpicke's experiments with prose](https://pubmed.ncbi.nlm.nih.gov/16507066/). The intervals and interface are product decisions. Panna has not been evaluated for long-term learning outcomes.
 
 ## Run locally
 
@@ -51,7 +71,7 @@ For each idea, Prism estimates missed, partial and recalled probabilities. The i
 | 3 | `saaras:v4` | `POST /speech-to-text` | Code-mixed spoken recall STT with Indic + Latin `keyterms` |
 | 4 | `sarvam-prism` | `POST /v2/systemone` | Batched recall scoring with raw `topProb` |
 | 5 | `bulbul:v4-flash` | `POST /text-to-speech` | Summaries, prompts, and missed-point recaps across 11 languages |
-| 6 | `mayura:v1` | `POST /translate` | Translates summaries, prompts, and feedback (chunked <= 950 chars) |
+| 6 | `mayura:v1` | `POST /translate` | Translates individual lines, summaries, prompts and feedback (chunked <= 950 chars) |
 
 ## Verified 11-language Bulbul v4 Flash smoke test (Dec 25, 2026)
 
@@ -90,9 +110,12 @@ Cost note: the 24 reused rows have no per-item token counts, so their cost share
 
 ## Privacy, cost and operation
 
+- In supported browsers over HTTPS or localhost, a service worker saves only the public interface and bundled classics for offline use. After the first online load, wait for installation before testing an offline reload. No API responses, user text or recordings enter the service worker cache. Restart the server after changing public assets and close old tabs to activate the next version.
+- The shelf keeps up to 60 quick checks and one optional full chapter, plus recent practice dates. A saved question includes its source line. Clearing the shelf removes all of these records from browser storage. Anyone with access to that browser profile can view them.
+- Replaying a line on the same page can reuse audio and translations. This in-memory cache holds at most 16 replies and approximately 4 MB of payloads. Switching pages clears it. Concurrent requests for the same built-in analysis share the pending call. Grading reserves a second call only when Prism needs a recheck.
 - Reading history (40 attempts), page snapshots and up to 120 review cards live in this browser. Clearing the shelf removes these local records. Undo is available in memory until another attempt or reload. A sample shelf is a temporary view. No account or cross-device sync.
 - Scoring sends text and recall to Sarvam. Recording sends audio for transcription when stopped. Playback is local and discarded on navigation. Speech synthesis and translation send only the relevant text. Avoid sensitive material. [Document AI](https://docs.sarvam.ai/) reports an eight-day retention window. Choosing a file submits it immediately. Closing the dialog stops polling and cannot retract an upload.
-- Panna only writes analysis for exact built-in editions to its disk cache. The cache has six slots and a seven-day freshness limit. Translations, audio and reader-supplied analysis are excluded. Operators upgrading from the old version should remove obsolete analyze, translate and tts cache directories after reviewing their contents.
+- The server writes only analysis of exact built-in editions to its content cache. The cache has six slots and a seven-day freshness limit. The server excludes translations, audio and reader-supplied analysis. Operators upgrading from the old version should remove obsolete analyze, translate and tts cache directories after reviewing their contents.
 - The single-process demo reserves usage before upstream work. Defaults are 30 requests per IP per minute, 300 daily call reservations and INR 250 estimated daily spend. Set `PANNA_RATE_LIMIT_PER_MIN`, `PANNA_DAILY_LIVE_CALL_LIMIT` and `PANNA_DAILY_BUDGET_INR`. UTC counters survive restarts **only on persistent storage**. Retries, chunking, failed requests and varying document sizes can differ from estimates. Use provider controls for hard limits. Configure `TRUST_PROXY=1` only behind a proxy that sanitizes forwarding headers.
 - The historical evaluation below the API table is a small, labelled grading diagnostic. Hybrid latency combines individual grader times. It excludes OCR, speech, network time in the browser and follow-up generation. It is not a production accuracy or retention study.
 

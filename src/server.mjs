@@ -1,9 +1,10 @@
 import http from "node:http";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "./config.mjs";
-import { DiskCache } from "./cache.mjs";
+import { DiskCache, classicFor } from "./cache.mjs";
 import { PASSAGES, getPassageById, listPassageSummaries } from "./passages.mjs";
 import { evidenceRuns, summarizeRecall, verdictToQuality, scheduleNextReview, matchSentencesToKeyPoints, applyHybridEscalation, UNCERTAINTY_THRESHOLD } from "./recall.mjs";
 import { SarvamClient, SarvamError, SARVAM_MODELS, SUPPORTED_LANGUAGES, HINGLISH_SPEAKER } from "./sarvam.mjs";
@@ -48,6 +49,7 @@ function languageBreakdownFromRows(rows) {
 
 
 const MIME_TYPES = {
+  ".webmanifest": "application/manifest+json",
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -199,6 +201,18 @@ function createGuard(config) {
   };
 }
 
+// Invalidate the offline shell on any public file change, including CSS-only releases.
+// Calculate once on process startup. Private content never participates.
+function offlineWorker() {
+  const version = createHash("sha256");
+  for (const entry of fs.readdirSync(PUBLIC_DIR, { withFileTypes:true }).sort((a,b) => a.name.localeCompare(b.name))) {
+    if (entry.isFile()) version.update(entry.name).update(fs.readFileSync(path.join(PUBLIC_DIR, entry.name)));
+  }
+  const source = fs.readFileSync(path.join(PUBLIC_DIR, "sw.js"), "utf8");
+  return Buffer.from(source.replace("panna-shell-revision", version.digest("hex").slice(0, 16)));
+}
+const workerScript = offlineWorker();
+
 function serveStatic(reqPath, res) {
   const cleanPath = reqPath === "/" ? "/index.html" : reqPath.split("?")[0];
   const resolved = path.resolve(PUBLIC_DIR, "." + path.posix.normalize(cleanPath));
@@ -224,7 +238,7 @@ function serveStatic(reqPath, res) {
     return;
   }
   const ext = path.extname(resolved).toLowerCase();
-  const body = fs.readFileSync(resolved);
+  const body = cleanPath === "/sw.js" ? workerScript : fs.readFileSync(resolved);
   res.writeHead(200, {
     "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
     "Content-Length": body.length,
@@ -240,6 +254,8 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
   const client = sarvam || new SarvamClient({ apiKey: config.sarvamApiKey, baseUrl: config.sarvamBaseUrl });
   const diskCache = cache || new DiskCache(config.cacheDir);
   const guard = createGuard(config);
+  // At most one in-flight extraction for each of the six public texts, per process.
+  const preparing = new Map();
 
   const server = http.createServer(async (req, res) => {
     const method = req.method || "GET";
@@ -333,10 +349,22 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           return;
         }
 
+        const id = classicFor(cacheKey)?.id;
+        const pending = id && preparing.get(id);
+        if (pending) {
+          sendJson(res, 200, { ok: true, cached: false, shared: true, ...await pending });
+          return;
+        }
         guard.reserve(ip, 0.03);
-        const result = await client.extractKeyPoints({ text, language, title });
-        diskCache.set("analyze", cacheKey, result);
-        sendJson(res, 200, { ok: true, cached: false, ...result });
+        const extraction = client.extractKeyPoints({ text, language, title });
+        if (id) preparing.set(id, extraction);
+        try {
+          const result = await extraction;
+          if (id) diskCache.set("analyze", cacheKey, result);
+          sendJson(res, 200, { ok: true, cached: false, ...result });
+        } finally {
+          if (id) preparing.delete(id);
+        }
         return;
       }
 
@@ -411,12 +439,14 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
             new Set(keyPoints.map(k => k.id)).size !== keyPoints.length) {
           throw new SarvamError("Use 1 to 5 distinct ideas with quotes from this page. Try preparing the page again.", { status: 400 });
         }
-        // Allow for a second grading pass when Prism is uncertain.
-        guard.reserve(ip, 0.02, 2);
+        // Reserve the second call only when an uncertain grade actually needs it.
+        guard.reserve(ip, 0.02);
         // System-1 + System-2 hybrid: Prism grades all lines; only topProb < 0.65 lines go to 105B.
         let scored;
         if (typeof client.scoreRecallHybrid === "function") {
-          scored = await client.scoreRecallHybrid({ text, transcript, keyPoints });
+          scored = await client.scoreRecallHybrid({
+            text, transcript, keyPoints, beforeEscalation: () => guard.reserve(ip, 0.02)
+          });
         } else {
           const prismOnly = await client.scoreRecall({ text, transcript, keyPoints });
           const merged = applyHybridEscalation(prismOnly.items, {});

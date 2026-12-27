@@ -1,5 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 780 420" fill="#164945">
+  <style>
+    #night { display:none }
+    #night:target { display:inline }
+    #night:target ~ [fill="#edc898"] {fill:#506477}
+    #night:target ~ [fill="#a9bca2"] {fill:#35556a}
+    #night:target ~ [fill="#73a29a"] {fill:#27475c}
+    #night:target ~ [fill="#387976"] {fill:#203c4d}
+    #night:target ~ [fill="url(#water)"] {fill:url(#evening)}
+    #night:target ~ [fill="#fae2ac"] {fill:#abcbcc}
+    #night:target ~ [fill="#e7af71"] [fill="#275b54"] {fill:#fff1ad}
+    #night:target ~ [fill="#d98a47"] {fill:#ba7d54}
+    #night:target ~ [fill="#12423e"] {fill:#0c2c34;color:#0c2c34}
+    #night:target ~ [fill="#1b5550"] {fill:#103a41;color:#103a41}
+    @media (prefers-reduced-motion:no-preference) {
+      .sail {transform-origin:0 0;animation:sway 6s ease-in-out infinite alternate}
+      @keyframes sway {from{transform:translate(410px,329px) rotate(-3deg)}to{transform:translate(420px,327px) rotate(-1deg)}}
+    }
+  </style>
   <defs>
+    <linearGradient id="evening" x2="0" y2="1"><stop stop-color="#719aa5"/><stop offset=".48" stop-color="#29616f"/><stop offset="1" stop-color="#143644"/></linearGradient>
+    <radialGradient id="sky" cx=".62" cy=".4" r=".65"><stop stop-color="#4a6e7d"/><stop offset="1" stop-color="#112f3c"/></radialGradient>
     <linearGradient id="sun" x2="0" y2="1">
       <stop stop-color="#ec7749"/><stop offset="1" stop-color="#ffc474"/>
     </linearGradient>
@@ -47,6 +67,54 @@
       <path stroke-width="3" d="M342 103h103m-152 6h116m71 36h138m-112 6h90m-294 6h108"/>
       <path d="M270 100H380m-134 15h199m80 25h132m-393 24h153"/>
     </g>
+    <g id="night" fill="#fff5ce">
+      <path fill="url(#sky)" d="M0 0H780V270H0z"/>
+      <circle cx="478" cy="119" r="81" opacity=".1"/>
+      <circle cx="478" cy="119" r="63" opacity=".15"/>
+      <circle cx="478" cy="119" r="50"/>
+      <path d="M280 53h4l2-7 2 7h4l-4 2-2 7-2-7zm289-13h5l2-8 2 8h5l-5 2-2 8-2-8zm39 78h5l2-8 2 8h5l-5 2-2 8-2-8z"/>
+      <circle cx="211" cy="7" r="0.9" opacity=".72"/>
+      <circle cx="284" cy="50" r="1.55" opacity=".72"/>
+      <circle cx="357" cy="93" r="0.9" opacity=".72"/>
+      <circle cx="430" cy="136" r="0.9" opacity=".72"/>
+      <circle cx="503" cy="28" r="1.55" opacity=".72"/>
+      <circle cx="576" cy="71" r="0.9" opacity=".72"/>
+      <circle cx="649" cy="114" r="0.9" opacity=".72"/>
+      <circle cx="253" cy="157" r="1.55" opacity=".72"/>
+      <circle cx="326" cy="49" r="0.9" opacity=".72"/>
+      <circle cx="399" cy="92" r="0.9" opacity=".72"/>
+      <circle cx="472" cy="135" r="1.55" opacity=".72"/>
+      <circle cx="545" cy="27" r="0.9" opacity=".72"/>
+      <circle cx="618" cy="70" r="0.9" opacity=".72"/>
+      <circle cx="222" cy="113" r="1.55" opacity=".72"/>
+      <circle cx="295" cy="156" r="0.9" opacity=".72"/>
+      <circle cx="368" cy="48" r="0.9" opacity=".72"/>
+      <circle cx="441" cy="91" r="1.55" opacity=".72"/>
+      <circle cx="514" cy="134" r="0.9" opacity=".72"/>
+      <circle cx="587" cy="26" r="0.9" opacity=".72"/>
+      <circle cx="660" cy="69" r="1.55" opacity=".72"/>
+      <circle cx="264" cy="112" r="0.9" opacity=".72"/>
+      <circle cx="337" cy="155" r="0.9" opacity=".72"/>
+      <circle cx="410" cy="47" r="1.55" opacity=".72"/>
+      <circle cx="483" cy="90" r="0.9" opacity=".72"/>
+      <circle cx="556" cy="133" r="0.9" opacity=".72"/>
+      <circle cx="629" cy="25" r="1.55" opacity=".72"/>
+      <circle cx="233" cy="68" r="0.9" opacity=".72"/>
+      <circle cx="306" cy="111" r="0.9" opacity=".72"/>
+      <circle cx="379" cy="154" r="1.55" opacity=".72"/>
+      <circle cx="452" cy="46" r="0.9" opacity=".72"/>
+      <circle cx="525" cy="89" r="0.9" opacity=".72"/>
+      <circle cx="598" cy="132" r="1.55" opacity=".72"/>
+      <circle cx="671" cy="24" r="0.9" opacity=".72"/>
+      <circle cx="275" cy="67" r="0.9" opacity=".72"/>
+      <circle cx="348" cy="110" r="1.55" opacity=".72"/>
+      <circle cx="421" cy="153" r="0.9" opacity=".72"/>
+      <circle cx="494" cy="45" r="0.9" opacity=".72"/>
+      <circle cx="567" cy="88" r="1.55" opacity=".72"/>
+      <circle cx="640" cy="131" r="0.9" opacity=".72"/>
+      <circle cx="244" cy="23" r="0.9" opacity=".72"/>
+      <circle cx="317" cy="66" r="1.55" opacity=".72"/>
+    </g>
     <path fill="#edc898" d="M0 234Q97 216 184 159L246 121 265 122 312 101 368 131 389 129 421 150 472 178 504 169 593 101 627 100 665 74 681 80 780 34V282H0Z"/>
     <path fill="#a9bca2" d="M0 248Q102 199 172 195T317 151L332 148 363 175 390 179 438 207 476 192 514 150 555 142 592 118 626 131 718 94 780 101V269H0Z"/>
     <use xlink:href="#hill" fill="#73a29a"/><use xlink:href="#hill" fill="url(#etch)"/>
@@ -69,7 +137,7 @@
       <path d="M19-1v-11M-1 17h41M0 21h38M-5 42h47" stroke="#783e2e" stroke-width="2"/>
       <path d="M5 40V29l4-4 4 4v11zm10 0V28l5-5 5 5v12zm12 0V29l4-4 4 4v11Z" fill="#275b54"/>
     </g>
-    <g transform="translate(413 329) rotate(-3)">
+    <g class="sail" transform="translate(413 329) rotate(-3)">
       <path d="M-52-8Q0 4 51-9L33 4Q5 10-30 4Z" fill="#253e38"/>
       <path d="M-46-6Q-3 2 48-8" stroke="#df682f" fill="none" stroke-width="4"/>
       <path d="M-3-9v-96" stroke="#744333" stroke-width="3"/>

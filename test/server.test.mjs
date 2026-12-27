@@ -365,3 +365,55 @@ test("text, audio and translations from readers do not appear in the disk cache"
     assert.ok(!fs.readFileSync(path.join(tmpCache,"daily-usage.json"), "utf8").includes(text));
   });
 });
+
+test("readers opening the same classic share a single pending extraction", async () => {
+  await withServer(async ({baseUrl, sarvam}) => {
+    const extract = sarvam.extractKeyPoints.bind(sarvam);
+    let finish;
+    const blocked = new Promise(resolve => { finish = resolve; });
+    sarvam.extractKeyPoints = async input => { await blocked; return extract(input); };
+    const call = () => fetch(baseUrl + "/api/analyze", { method:"POST", body:JSON.stringify(PASSAGES[0]) }).then(r => r.json());
+    const pending = [call(), call(), call()];
+    // Wait for another round trip before releasing the provider.
+    await fetch(baseUrl + "/health");
+    finish();
+    const responses = await Promise.all(pending);
+    assert.ok(responses.every(r => r.ok && r.summary === responses[0].summary));
+    assert.equal(sarvam.counts.analyze, 1);
+    assert.equal((await call()).cached, true);
+  }, {dailyLiveCallLimit: 1});
+});
+
+test("a failed shared extraction is released so a reader can retry", async () => {
+  await withServer(async ({baseUrl, sarvam}) => {
+    const extract = sarvam.extractKeyPoints;
+    sarvam.extractKeyPoints = async () => { throw new Error("provider offline"); };
+    const call = () => fetch(baseUrl + "/api/analyze", {method:"POST", body:JSON.stringify(PASSAGES[2])});
+    assert.ok(!(await call()).ok);
+    sarvam.extractKeyPoints = extract;
+    assert.ok((await call()).ok);
+    assert.equal(sarvam.counts.analyze, 1);
+  });
+});
+
+test("the second model is budgeted only on uncertain grades and an exhausted budget keeps the Prism result", async () => {
+  const { SarvamClient } = await import("../src/sarvam.mjs");
+  const client = new SarvamClient({apiKey: "for-local-tests"});
+  let top = .9;
+  let reservations = 0;
+  client.scoreRecall = async ({keyPoints}) => ({
+    items:keyPoints.map(k => ({...k,evaluation:{topProb:top, percent:50, verdict:"partial", score:1}}))
+  });
+  client.gradeRecallWith105b = async () => assert.fail("The optional request exceeded the budget");
+  const input = {
+    keyPoints:[{id:"kp_1",point:"Mind",evidence:"fearless"}],
+    beforeEscalation() { reservations++; throw Object.assign(new Error("limit"), {code:"DAILY_BUDGET_GUARD"}); }
+  };
+  await client.scoreRecallHybrid(input);
+  assert.equal(reservations, 0);
+  top = .51;
+  const result = await client.scoreRecallHybrid(input);
+  assert.equal(reservations, 1);
+  assert.equal(result.escalationError, "DAILY_BUDGET_GUARD");
+  assert.equal(result.items[0].evaluation.verdict, "partial");
+});
