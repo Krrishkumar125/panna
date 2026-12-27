@@ -2050,3 +2050,13 @@ button, select, input, textarea { font-family: inherit; }
   .eval-table-3 td:first-child { min-width: 72px; }
   .eval-bar-track { display: none; }
 }
+
+.cm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cm-card h4 { margin: 0 0 4px; font-size: 12px; }
+.cm-table th, .cm-table td { text-align: center; padding: 4px 3px; }
+.cm-table td.cm-hit { background: rgba(30, 123, 76, 0.14); font-weight: 700; }
+.cm-table td.cm-miss { background: rgba(180, 35, 24, 0.10); }
+.lang-eval-table td:first-child, .lang-eval-table th:first-child { text-align: left; }
+@media (max-width: 720px) {
+  .cm-grid { grid-template-columns: 1fr; }
+}

@@ -532,6 +532,27 @@ function renderDeckView() {
   }
 }
 
+function confusionTable(title, matrix) {
+  if (!matrix) return "";
+  const labels = ["missed", "partial", "recalled"];
+  const head = labels.map((label) => `<th>${label}</th>`).join("");
+  const body = labels.map((gold) => {
+    const cells = labels.map((pred) => {
+      const n = Number(matrix?.[gold]?.[pred] ?? 0);
+      const cls = gold === pred ? "cm-hit" : (n ? "cm-miss" : "");
+      return `<td class="${cls}">${n}</td>`;
+    }).join("");
+    return `<tr><th>${gold}</th>${cells}</tr>`;
+  }).join("");
+  return `<div class="cm-card"><h4>${title}</h4><table class="eval-table cm-table"><thead><tr><th>gold \\ pred</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function languageBreakdownTable(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return "";
+  const body = rows.map((row) => `<tr><td>${row.label || row.lang}</td><td>${row.n}</td><td>${row.prismCorrect}/${row.n}</td><td>${row.chat105bCorrect}/${row.n}</td><td>${row.hybridCorrect}/${row.n}</td></tr>`).join("");
+  return `<div class="eval-scroll"><table class="eval-table lang-eval-table"><thead><tr><th>Language</th><th>Items</th><th>Prism</th><th>105B</th><th>Hybrid</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 // ---------- Eval Drawer ----------
 async function loadEvalSummary() {
   const wrap = $("evalSummaryWrap");
@@ -575,6 +596,14 @@ async function loadEvalSummary() {
       </div>
       <p class="hint-text" style="margin:0">Prism mean topProb: ${Number(p.meanTopProb).toFixed(3)}. Uncertain items (topProb &lt; 0.65): ${p.uncertainCount}. The hybrid keeps Prism's speed on confident lines and asks 105B only about the unsure ones.</p>
       ${badges ? `<div class="escalated-list"><span class="stamp-mini">105B RE-GRADED</span>${badges}</div>` : ""}
+      <div class="cm-grid">
+        ${confusionTable("Prism", p.confusionMatrix)}
+        ${confusionTable("105B", c.confusionMatrix)}
+        ${confusionTable("Hybrid", h && h.confusionMatrix)}
+      </div>
+      <p class="hint-text" style="margin:0">Confusion matrices use gold labels as rows and model labels as columns. Prism is correct on every recalled and missed item. Its misses sit on the partial boundary.</p>
+      ${languageBreakdownTable(s.languageBreakdown)}
+      <p class="hint-text" style="margin:0">Language rows count labelled eval items, not live reader sessions. Hinglish is the only group where Prism missed more than one item.</p>
     `;
   } catch {
     wrap.textContent = "Run npm run eval:prism to populate the 30-item benchmark summary.";

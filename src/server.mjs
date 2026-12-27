@@ -11,6 +11,41 @@ import { SarvamClient, SarvamError, SARVAM_MODELS, SUPPORTED_LANGUAGES, HINGLISH
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
 const EVAL_SUMMARY_PATH = path.resolve(__dirname, "../eval/summary.json");
+const EVAL_ROWS_PATH = path.resolve(__dirname, "../eval/results-30.json");
+
+const EVAL_LANG_LABELS = {
+  hinglish: "Hinglish",
+  "en-IN": "English",
+  "hi-IN": "Hindi",
+  "bn-IN": "Bengali",
+  "ta-IN": "Tamil",
+  "te-IN": "Telugu",
+  "kn-IN": "Kannada",
+  "ml-IN": "Malayalam",
+  "mr-IN": "Marathi",
+  "gu-IN": "Gujarati",
+  "pa-IN": "Punjabi",
+  "od-IN": "Odia"
+};
+
+function languageBreakdownFromRows(rows) {
+  const order = [];
+  const byLang = new Map();
+  for (const row of rows) {
+    const lang = row.lang;
+    if (!byLang.has(lang)) {
+      byLang.set(lang, { lang, label: EVAL_LANG_LABELS[lang] || lang, n: 0, prismCorrect: 0, chat105bCorrect: 0, hybridCorrect: 0 });
+      order.push(lang);
+    }
+    const bucket = byLang.get(lang);
+    bucket.n += 1;
+    if (row.prism === row.gold) bucket.prismCorrect += 1;
+    if (row.chat105b === row.gold) bucket.chat105bCorrect += 1;
+    if (row.hybrid === row.gold) bucket.hybridCorrect += 1;
+  }
+  return order.map((lang) => byLang.get(lang));
+}
+
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -230,7 +265,13 @@ export function createAppServer({ config = loadConfig(), sarvam, cache } = {}) {
           return;
         }
         const summary = JSON.parse(fs.readFileSync(EVAL_SUMMARY_PATH, "utf8"));
-        sendJson(res, 200, { ok: true, eval: summary });
+        let languageBreakdown = [];
+        if (fs.existsSync(EVAL_ROWS_PATH)) {
+          const stored = JSON.parse(fs.readFileSync(EVAL_ROWS_PATH, "utf8"));
+          const rows = Array.isArray(stored.rows) ? stored.rows : [];
+          languageBreakdown = languageBreakdownFromRows(rows);
+        }
+        sendJson(res, 200, { ok: true, eval: { ...summary, languageBreakdown } });
         return;
       }
 
