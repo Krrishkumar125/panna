@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Panna Reading Room",
+  "short_name": "Panna",
+  "description": "Read and remember a page in your own language.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#164f45",
+  "background_color": "#faf8f1",
+  "icons": [
+    { "src": "/mark.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

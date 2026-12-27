@@ -104,7 +104,7 @@ test("SarvamClient uses /v2/chat/completions, localized non-Hindi prompts, and r
     }
   });
 
-  const analysis = await client.extractKeyPoints({ text: "அறத்துப்பால்", language: "ta-IN" });
+  const analysis = await client.extractKeyPoints({ text: "அறம் என்பது நல்ல செயல்கள்", language: "ta-IN" });
   assert.ok(capturedUrl.endsWith("/v2/chat/completions"));
   assert.equal(capturedBody.reasoning_effort, "low");
   assert.ok(capturedBody.messages[0].content.includes("Tamil (Tamil script)"));

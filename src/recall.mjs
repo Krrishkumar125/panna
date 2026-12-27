@@ -133,6 +133,28 @@ export function splitIntoSentences(text) {
   return out.length > 0 ? out : [clean];
 }
 
+// Highlight only spans supported by an exact source quotation. The same
+// sentence can back several points, so link its most actionable point first.
+export function evidenceRuns(passageText, items = []) {
+  const severity = { missed: 3, partial: 2, recalled: 1 };
+  const spans = items.flatMap(item => {
+    const start = item.evidence ? passageText.indexOf(item.evidence) : -1;
+    if (start < 0) return [];
+    return [{ start, end: start + item.evidence.length, item }];
+  });
+  const edges = [...new Set([0, passageText.length, ...spans.flatMap(s => [s.start, s.end])])].sort((a,b) => a-b);
+  const runs = [];
+  for (let i = 1; i < edges.length; i++) {
+    const start = edges[i - 1];
+    const end = edges[i];
+    const matches = spans.filter(s => s.start <= start && s.end >= end)
+      .map(s => s.item).sort((a,b) => severity[b.evaluation.verdict] - severity[a.evaluation.verdict]);
+    runs.push({ index: i-1, text: passageText.slice(start, end),
+      verdict: matches[0]?.evaluation.verdict || "neutral", keyPointIds: matches.map(m => m.id) });
+  }
+  return runs;
+}
+
 function tokenizeForMatch(text) {
   return new Set(
     String(text || "")
