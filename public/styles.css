@@ -2051,7 +2051,8 @@ button, select, input, textarea { font-family: inherit; }
   .eval-bar-track { display: none; }
 }
 
-.cm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.cm-card { overflow-x: auto; }
 .cm-card h4 { margin: 0 0 4px; font-size: 12px; }
 .cm-table th, .cm-table td { text-align: center; padding: 4px 3px; }
 .cm-table td.cm-hit { background: rgba(30, 123, 76, 0.14); font-weight: 700; }
